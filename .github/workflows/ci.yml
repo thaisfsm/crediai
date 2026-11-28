@@ -1,0 +1,42 @@
+name: CI
+
+# Verifica cada envio e cada PR: tipos, testes unitários e build.
+# Não publica nada: o deploy de produção continua sendo feito pela Vercel no merge da main.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Valores só para o build; não são credenciais reais. Sem DATABASE_URL o app não conecta a banco nenhum.
+      BETTER_AUTH_SECRET: ci-only-not-a-real-secret-0123456789abcdef
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint (aviso enquanto houver erros antigos)
+        run: pnpm lint
+        continue-on-error: true
+      - name: Tipos
+        run: pnpm exec next typegen && pnpm exec tsc --noEmit
+      - name: Testes unitários
+        run: pnpm test
+      - name: Build
+        run: pnpm build
