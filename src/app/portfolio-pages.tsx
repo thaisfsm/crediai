@@ -1404,7 +1404,7 @@ function PaymentPanel({ operation, today, onClose, onChanged, readOnly = false }
     <div className="payment-overlay" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="panel form-panel payment-panel" role="dialog" aria-modal="true" aria-label={`Pagamentos de ${operation.clientName}`}>
         <div className="panel-header">
-          <div><h2>{operation.clientName} — #{operation.code}</h2><p>{modalityLabel(operation)} · {next ? `Parcela ${next.number}/${operation.installmentTotal} vence` : recurringOp && operation.pendingPeriods.length > 1 ? `Juros pendentes de ${operation.pendingPeriods.length} períodos, desde` : recurringOp && operation.periodNumber > 1 ? `${operation.periodNumber}º período vence` : "Vencimento"} {formatDate(operation.nextDueDate)} · <StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></p></div>
+          <div><h2>{operation.clientName} — #{operation.code}</h2><p>{modalityLabel(operation)} · Contrato {formatDate(operation.loanDate)} · {next ? `Parcela ${next.number}/${operation.installmentTotal} vence` : recurringOp && operation.pendingPeriods.length > 1 ? `Juros pendentes de ${operation.pendingPeriods.length} períodos, desde` : recurringOp && operation.periodNumber > 1 ? `${operation.periodNumber}º período vence` : "Vencimento"} {formatDate(operation.nextDueDate)} · <StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></p></div>
           <button type="button" className="more-button" aria-label="Fechar" onClick={onClose}><Icon name="close" size={18} /></button>
         </div>
         <OperationProfitHero operation={operation} />
@@ -1426,12 +1426,14 @@ function PaymentPanel({ operation, today, onClose, onChanged, readOnly = false }
               <div><dt>Período atual</dt><dd>{operation.periodNumber}º · juros de {formatMoney(operation.periodInterestCents)}</dd></div>
               <div><dt>Taxa</dt><dd>{rateLabel(operation)}</dd></div>
               <div><dt>Períodos renovados</dt><dd>{operation.renewalCount}</dd></div>
+              <div><dt>Data do contrato</dt><dd>{formatDate(operation.loanDate)}</dd></div>
               <div><dt>Primeiro vencimento</dt><dd>{formatDate(operation.originalDueDate)}</dd></div>
             </>
           ) : (
             <>
               <div><dt>Parcelas pagas</dt><dd>{operation.installments.filter((item) => item.state === "PAID").length} de {operation.installmentTotal}</dd></div>
               <div><dt>Taxa de juros</dt><dd>{rateLabel(operation)}</dd></div>
+              <div><dt>Data do contrato</dt><dd>{formatDate(operation.loanDate)}</dd></div>
               <div><dt>Próxima parcela</dt><dd>{next ? `${next.number}ª · ${formatMoney(next.remainingCents)} em ${formatDate(next.dueDate)}` : "—"}</dd></div>
             </>
           )}
