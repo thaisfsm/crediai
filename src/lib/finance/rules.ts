@@ -750,3 +750,40 @@ export function planPayment<T extends LedgerPayment>(terms: LedgerTerms, previou
   };
 }
 export type PaymentPlan = Extract<ReturnType<typeof planPayment>, { ok: true }>;
+
+// Converter para juros (15/12/2026, pedido da Thaís): um recebimento já gravado como amortização do principal ou pagamento
+// manual que na verdade foi de juros. Mesmo pagamento, mesmo valor e mesma data: só a classificação muda, para "juros
+// primeiro" (MANUAL + INTEREST_FIRST). O valor cobre os juros que estavam pendentes na data do recebimento (do período mais
+// antigo para o atual); só o que passar deles continua abatendo o principal. O principal que ele tinha abatido volta para
+// o saldo do principal. Vale em qualquer recebimento do histórico (não só o mais recente), no pagamento único mensal ou
+// quinzenal em aberto, desde que a troca não mude a divisão de nenhum outro recebimento (o que já foi lançado depois
+// continua igual; comissão e lucro dos outros recebimentos não mudam). Sem renovação gravada: se os juros do período
+// ficarem pagos, o período seguinte abre no vencimento, pela regra normal. A gravação usa este mesmo plano.
+export const INTEREST_CONVERSION = { mode: "MANUAL" as PaymentMode, allocationOrder: "INTEREST_FIRST" as AllocationOrder };
+export function planInterestConversion<T extends LedgerPayment>(terms: LedgerTerms, payments: T[], paymentId: string, asOf: string, formatMoney: (cents: number) => string = (cents) => (cents / 100).toFixed(2)) {
+  const fail = (error: string) => ({ ok: false as const, error });
+  const payment = payments.find((item) => item.id === paymentId);
+  if (!payment) return fail("Pagamento não encontrado.");
+  if (isAmortized(terms)) return fail("Converter para juros existe só no pagamento único mensal ou quinzenal.");
+  if (terms.settlementPaymentId) return fail("Esta operação foi liquidada antecipadamente; os recebimentos dela não podem ser convertidos.");
+  if (payment.mode && payment.mode !== "MANUAL" && payment.mode !== "PRINCIPAL_AMORTIZATION") return fail("Só amortização do principal ou pagamento manual pode ser convertido para juros.");
+  if (terms.renewals.some((row) => row.paymentId === paymentId)) return fail("Este recebimento já está como Juros / Renovação.");
+  const before = operationLedger(terms, payments, asOf);
+  const current = before.items.find((item) => item.id === paymentId)!;
+  if (current.principalCents === 0) return fail("Este recebimento já está todo como juros.");
+  if (payment.mode === INTEREST_CONVERSION.mode && payment.allocationOrder === INTEREST_CONVERSION.allocationOrder) return fail("Este recebimento já está como juros primeiro; não havia mais juros a receber na data dele.");
+  const converted = payments.map((item) => (item.id === paymentId ? { ...item, mode: INTEREST_CONVERSION.mode, allocationOrder: INTEREST_CONVERSION.allocationOrder, period: null } : item));
+  const after = operationLedger(terms, converted, asOf);
+  const item = after.items.find((entry) => entry.id === paymentId)!;
+  if (item.interestCents <= current.interestCents) return fail(`Em ${formatDate(payment.paidAt)} não havia juros a receber nesta operação: o recebimento continua como principal.`);
+  // Os outros recebimentos não podem mudar de divisão (ex.: um posterior de juros primeiro que perderia juros para este).
+  for (const other of after.items) {
+    if (other.id === paymentId) continue;
+    const old = before.items.find((entry) => entry.id === other.id)!;
+    if (old.interestCents !== other.interestCents || old.principalCents !== other.principalCents) {
+      return fail(`Converter este recebimento mudaria a divisão do recebimento de ${formatMoney(other.amountCents)} em ${formatDate(other.paidAt)}. Converta primeiro o recebimento mais recente.`);
+    }
+  }
+  if (after.paidCents !== before.paidCents) return fail("Conversão inconsistente com o contrato.");
+  return { ok: true as const, ...INTEREST_CONVERSION, previousMode: payment.mode ?? null, previousAllocationOrder: payment.allocationOrder ?? null, previousPeriod: payment.period ?? null, current: before, previousItem: current, item, after };
+}

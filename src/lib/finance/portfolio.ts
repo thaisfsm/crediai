@@ -38,8 +38,10 @@ export type OperationModality = "SINGLE" | "INSTALLMENT";
 export type RenewalRecord = { id: string; paymentId: string; periodNumber: number; previousDueDate: string; newDueDate: string; principalBaseCents: number; interestCents: number; createdAt: string };
 // Correção feita em um pagamento: valores de antes e de depois.
 export type PaymentRevisionRecord = { id: string; previousAmountCents: number; previousPaidAt: string; amountCents: number; paidAt: string; editedAt: string; editedBy: string | null };
+// Reclassificação do tipo de um pagamento (ex.: Converter para juros): o motivo guarda valor, data e divisão de antes.
+export type PaymentReclassificationRecord = { id: string; reason: string; createdAt: string; authorizedBy: string };
 // mode/allocationOrder: modalidade e ordem de apropriação gravadas no pagamento (0054); null nos pagamentos anteriores.
-export type PaymentRecord = { id: string; operationId: string; clientName: string; amountCents: number; paidAt: string; notes: string | null; createdAt: string; revisions?: PaymentRevisionRecord[]; mode?: PaymentMode | null; allocationOrder?: AllocationOrder | null; period?: number | null;
+export type PaymentRecord = { id: string; operationId: string; clientName: string; amountCents: number; paidAt: string; notes: string | null; createdAt: string; revisions?: PaymentRevisionRecord[]; reclassifications?: PaymentReclassificationRecord[]; mode?: PaymentMode | null; allocationOrder?: AllocationOrder | null; period?: number | null;
   // Multa recebida junto com o pagamento (receita de multa, fora do extrato do contrato; ver penalty.ts). 0 = sem multa.
   penaltyCents?: number };
 // renewedPeriod: o período que este pagamento renovou (pagamento somente de juros), com o novo vencimento.

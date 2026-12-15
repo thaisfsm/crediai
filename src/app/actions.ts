@@ -12,7 +12,7 @@ import { evaluateProposal, type EnginePolicy } from "@/lib/credit/engine";
 import { cpfsWithOperations, openExposureByCpf } from "@/lib/credit/exposure";
 import { reviewOf } from "@/lib/credit/reviews";
 import { PROPOSAL_DOCUMENT_KINDS } from "@/lib/credit/documents";
-import { creditProposalDocuments, creditProposalReviews, proposalLinks, creditProposals, creditPolicies, operationRequests, capitalMovements, clientDocuments, investmentPriorContributions, investors, clients, installmentDeferrals, loanOperationRevisions, loanOperations, loanRenewals, paymentRevisions, payments, tenants, walletCycles, wallets } from "@/lib/db/schema";
+import { creditProposalDocuments, creditProposalReviews, proposalLinks, creditProposals, creditPolicies, operationRequests, capitalMovements, clientDocuments, investmentPriorContributions, investors, clients, installmentDeferrals, loanOperationRevisions, loanOperations, loanRenewals, paymentReclassifications, paymentRevisions, payments, tenants, walletCycles, wallets } from "@/lib/db/schema";
 import { normalizeEmail, normalizeSocial } from "@/lib/contacts";
 import { bankFields, bankKeys } from "@/lib/bank-account";
 import { brazilianStates, clientProfileKeys, type ClientProfile } from "@/lib/finance/client-profile";
@@ -30,7 +30,7 @@ import { editReason, operationChanges, type OperationChange, type OperationEditS
 import { cycleStartedOn, tenantCapital } from "@/lib/finance/finance-queries";
 import { operationCode } from "@/lib/finance/portfolio";
 import { PENALTY_LABEL, PENALTY_REVERSAL_LABEL, parsePenalty, penaltyChange, penaltyDescription, penaltyKey, penaltyRevisionNote, penaltyVoidKeys } from "@/lib/finance/penalty";
-import { allocationOrderFor, BIWEEKLY_RULE, calculateCustomInstallments, calculateDaily, calculateFixedInterest, calculateInstallments, calculateOperation, checkPayment, deferralDueDate, deferralEligibility, installmentDueDate, interestModeOf, interestOnlyRenewal, isAllocationOrder, isPaymentMode, operationLedger, paymentModeLabels, planPayment, type Frequency, type InstallmentFrequency, type LedgerPayment, type LedgerTerms, type PaymentMode } from "@/lib/finance/rules";
+import { allocationOrderFor, BIWEEKLY_RULE, calculateCustomInstallments, calculateDaily, calculateFixedInterest, calculateInstallments, calculateOperation, checkPayment, deferralDueDate, deferralEligibility, installmentDueDate, interestModeOf, interestOnlyRenewal, isAllocationOrder, isPaymentMode, operationLedger, paymentModeLabels, paymentLabel, planInterestConversion, planPayment, type Frequency, type InstallmentFrequency, type LedgerPayment, type LedgerTerms, type PaymentMode } from "@/lib/finance/rules";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
 
@@ -1222,6 +1222,50 @@ export async function editPaymentAction(data: FormData): Promise<ActionResult> {
     const penaltyText = change.action === "NONE" ? (nextPenaltyCents > 0 ? ` ${PENALTY_LABEL}: ${formatMoney(nextPenaltyCents)}.` : "")
       : change.action === "DELETE" ? ` ${PENALTY_LABEL} retirada (antes ${formatMoney(previousPenaltyCents)}).` : ` ${PENALTY_LABEL}: ${formatMoney(nextPenaltyCents)}${previousPenaltyCents > 0 && previousPenaltyCents !== nextPenaltyCents ? ` (antes ${formatMoney(previousPenaltyCents)})` : ""}.`;
     return { ok: true, message: `Pagamento corrigido para ${formatMoney(amountCents)} em ${formatDate(paidAt)}.${penaltyText}${settles ? " Operação quitada." : reopened ? " A operação voltou a ficar em aberto." : ` Saldo em aberto: ${formatMoney(after.balanceCents)}.`}` };
+  });
+  if (result.ok) revalidatePath("/");
+  return result;
+}
+
+// Converter para juros (Histórico de pagamentos): recebimento lançado como amortização do principal ou pagamento manual que
+// era de juros. O pagamento continua o mesmo (id, valor, data, observação e multa); muda só a classificação, com o registro
+// em payment_reclassification (o gatilho do banco só deixa a modalidade mudar com esse registro na mesma transação, e o
+// motivo guarda valor, data e divisão de antes) e a auditoria. Capital disponível não muda (o dinheiro é o mesmo); principal
+// recebido, juros recebidos, saldo, lucro e comissão saem do extrato recalculado. O plano é o mesmo da prévia
+// (planInterestConversion, rules.ts), que recusa a troca se ela mudar a divisão de qualquer outro recebimento.
+export async function convertPaymentToInterestAction(data: FormData): Promise<ActionResult> {
+  const paymentId = text(data, "paymentId", 80);
+  if (!paymentId) return { ok: false, error: "Pagamento inválido." };
+  if (text(data, "confirm", 3) !== "yes") return { ok: false, error: "Confirme que este recebimento foi de juros para continuar." };
+  const result = await withTenantContext(async (tx, { tenantId, session }): Promise<ActionResult> => {
+    const [wallet] = await tx.select({ cycleNumber: wallets.cycleNumber }).from(wallets).where(eq(wallets.tenantId, tenantId)).for("update");
+    const [payment] = await tx.select().from(payments).where(and(eq(payments.id, paymentId), eq(payments.tenantId, tenantId)));
+    if (!wallet || !payment) return { ok: false, error: "Pagamento não encontrado nesta carteira." };
+    const [operation] = await tx.select().from(loanOperations)
+      .where(and(eq(loanOperations.id, payment.operationId), eq(loanOperations.tenantId, tenantId), eq(loanOperations.cycleNumber, wallet.cycleNumber)))
+      .for("update");
+    if (!operation || operation.status === "CANCELED") return { ok: false, error: "Pagamento não encontrado nesta carteira." };
+    if (operation.status !== "OPEN") return { ok: false, error: "Esta operação não está em aberto; os recebimentos dela não podem ser convertidos." };
+    const terms = await ledgerTermsOf(tx, tenantId, operation);
+    const all = await operationPayments(tx, tenantId, operation.id);
+    const plan = planInterestConversion(terms, all, payment.id, todayIso(), formatMoney);
+    if (!plan.ok) return plan;
+    const was = plan.previousItem, now = plan.item;
+    const tenant = await tx.query.tenants.findFirst({ where: eq(tenants.id, tenantId), columns: { name: true } });
+    await tx.insert(paymentReclassifications).values({
+      id: id("rec"), tenantId, paymentId: payment.id, previousMode: payment.paymentMode, previousAllocationOrder: payment.allocationOrder, previousPeriodNumber: payment.interestPeriodNumber,
+      newMode: plan.mode, newAllocationOrder: plan.allocationOrder, newPeriodNumber: null,
+      reason: `Convertido para juros: recebimento de ${formatMoney(payment.amountCents)} em ${formatDate(payment.paidAt)}, antes ${paymentLabel(was)} (juros ${formatMoney(was.interestCents)}, principal ${formatMoney(was.principalCents)}), depois juros ${formatMoney(now.interestCents)}, principal ${formatMoney(now.principalCents)}.`,
+      authorizedBy: session.user.name,
+    });
+    await tx.update(payments).set({ paymentMode: plan.mode, allocationOrder: plan.allocationOrder, interestPeriodNumber: null })
+      .where(and(eq(payments.id, payment.id), eq(payments.tenantId, tenantId)));
+    await recordAdminAudit(tx, session, {
+      action: "PAYMENT_CONVERTED_TO_INTEREST", entity: "loan_operation", entityId: operation.id, tenantId, tenantName: tenant?.name ?? null,
+      before: { paymentId: payment.id, amountCents: payment.amountCents, paidAt: payment.paidAt, mode: payment.paymentMode, allocationOrder: payment.allocationOrder, paymentInterestCents: was.interestCents, paymentPrincipalCents: was.principalCents, interestPaidCents: plan.current.interestPaidCents, principalPaidCents: plan.current.principalPaidCents, principalRemainingCents: plan.current.principalRemainingCents, balanceCents: plan.current.balanceCents },
+      after: { paymentId: payment.id, mode: plan.mode, allocationOrder: plan.allocationOrder, paymentInterestCents: now.interestCents, paymentPrincipalCents: now.principalCents, interestPaidCents: plan.after.interestPaidCents, principalPaidCents: plan.after.principalPaidCents, principalRemainingCents: plan.after.principalRemainingCents, balanceCents: plan.after.balanceCents },
+    });
+    return { ok: true, message: `Recebimento de ${formatDate(payment.paidAt)} convertido para juros (${formatMoney(now.interestCents)}). Principal em aberto: ${formatMoney(plan.after.principalRemainingCents)}. Saldo em aberto: ${formatMoney(plan.after.balanceCents)}.` };
   });
   if (result.ok) revalidatePath("/");
   return result;
