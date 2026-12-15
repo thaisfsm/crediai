@@ -828,12 +828,15 @@ button { color:inherit; }
 
 /* Edição de pagamento no histórico */
 .payment-history li { grid-template-columns: 90px 110px auto 1fr; }
+.payment-history .payment-row-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.payment-history .payment-row-actions:empty { display: none; }
 .payment-history .payment-edit-button { justify-self: end; min-height: 30px; padding: 5px 10px; font-size: 10px; }
 .payment-history li .payment-revision { color: #e2c37a; }
 .payment-history .edit-payment-form { grid-column: 1 / -1; margin: 6px 0 10px; padding: 12px; border: 1px solid rgba(124,226,219,.22); border-radius: 10px; background: rgba(8,18,28,.6); }
 @media (max-width: 540px) {
   .payment-history li { grid-template-columns: auto 1fr; }
   .payment-history .payment-edit-button { grid-column: 1 / -1; justify-self: start; }
+  .payment-history .payment-row-actions { grid-column: 1 / -1; justify-content: flex-start; }
 }
 
 /* Cadastro completo do cliente: seções do formulário, ficha, documentos e frases por operação. */

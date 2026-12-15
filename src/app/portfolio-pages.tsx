@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useRef, useState, useTransition, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { transferOperationAction } from "./gerentes/actions";
-import { manageProposalFillLinkAction, registerOfferAcceptanceAction, saveProposalOfferAction, saveProposalReviewAction, manageProposalLinkAction, createCreditProposalAction, moveCreditProposalAction, rejectCreditProposalAction, submitDraftProposalAction, saveCreditPolicyAction, completeMaxPrincipalReviewAction, confirmOperationPixAction, cancelOperationAction, deferInstallmentAction, loadAllCyclesReportAction, previewOperationEditAction, searchClientsAction, lookupRegisteredPersonAction, updateOperationAction, createClientAction, createOperationAction, approveOperationRequestAction, rejectOperationRequestAction, deleteClientAction, deleteClientDocumentAction, editPaymentAction, registerContributionAction, registerPaymentAction, registerWithdrawalAction, settleOperationEarlyAction, resetWalletAction, reverseContributionAction, saveWalletAction, updateClientAction, uploadClientDocumentAction, type ActionResult, type OperationEditPreview } from "./actions";
+import { manageProposalFillLinkAction, registerOfferAcceptanceAction, saveProposalOfferAction, saveProposalReviewAction, manageProposalLinkAction, createCreditProposalAction, moveCreditProposalAction, rejectCreditProposalAction, submitDraftProposalAction, saveCreditPolicyAction, completeMaxPrincipalReviewAction, confirmOperationPixAction, cancelOperationAction, deferInstallmentAction, loadAllCyclesReportAction, previewOperationEditAction, searchClientsAction, lookupRegisteredPersonAction, updateOperationAction, createClientAction, createOperationAction, approveOperationRequestAction, rejectOperationRequestAction, deleteClientAction, deleteClientDocumentAction, convertPaymentToInterestAction, editPaymentAction, registerContributionAction, registerPaymentAction, registerWithdrawalAction, settleOperationEarlyAction, resetWalletAction, reverseContributionAction, saveWalletAction, updateClientAction, uploadClientDocumentAction, type ActionResult, type OperationEditPreview } from "./actions";
 import { BankNameInput } from "./bank-name-input";
 import { Icon, type IconName } from "./ui-icon";
 import { BANK_ACCOUNT_TYPES, PIX_KEY_TYPES, bankSummary, formatPixKey, type BankValues, type PixKeyType } from "@/lib/bank-account";
@@ -14,7 +14,7 @@ import type { TenantPortfolio } from "@/lib/finance/queries";
 import { clientProfitHistory } from "@/lib/finance/client-profit";
 import { REPORT_PERIODS, REPORT_SCOPES, REPORT_STATUSES, profitabilityReport, type ReportFilters, type ReportPeriod, type ReportScope, type ReportStatus } from "@/lib/finance/report";
 import { addressKey, addressKinds, addressPartLabels, addressParts, brazilianStates, formatAddress, guarantorFromClient, guarantorPartLabels, maskCep, referenceKey, referenceSlots, type AddressKind, type AddressPart } from "@/lib/finance/client-profile";
-import { calculateCustomInstallments, calculateDaily, calculateFixedInterest, calculateInstallments, calculateOperation, checkPayment, deferralDueDate, deferralEligibility, dueDates, frequencyLabels, monthlyEquivalentRate, operationLedger, paymentLabel, planPayment, periodStatusLabels, type PaymentMode, simpleMonthlyRate, type Frequency, type InstallmentFrequency } from "@/lib/finance/rules";
+import { calculateCustomInstallments, calculateDaily, calculateFixedInterest, calculateInstallments, calculateOperation, checkPayment, deferralDueDate, deferralEligibility, dueDates, frequencyLabels, monthlyEquivalentRate, operationLedger, paymentLabel, planInterestConversion, planPayment, periodStatusLabels, type PaymentMode, simpleMonthlyRate, type Frequency, type InstallmentFrequency } from "@/lib/finance/rules";
 import { MoneyInput } from "./money-input";
 import { PENALTY_LABEL, parsePenalty, totalReceivedCents } from "@/lib/finance/penalty";
 import { PROPOSAL_PHASES } from "@/lib/credit/phases";
@@ -1172,6 +1172,43 @@ const renewalNote = (payment: AllocatedPaymentView) => payment.renewedPeriod
 const formatDateTime = (timestamp: string) => `${formatDate(todayIso(new Date(timestamp)))} às ${new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }).format(new Date(timestamp))}`;
 
 // Correção de um pagamento registrado: mostra na hora o saldo e a situação da operação depois da correção.
+// Converter para juros: recebimento lançado como amortização do principal (ou pagamento manual) que foi de juros. Mesmo
+// valor e mesma data; muda só a classificação e o principal abatido volta para o saldo do principal. A prévia usa a mesma
+// função que o servidor grava (planInterestConversion).
+const convertibleToInterest = (operation: OperationView, payment: AllocatedPaymentView) =>
+  operation.status === "OPEN" && !operation.settlementPaymentId && operation.ledgerTerms.modality === "SINGLE" && operation.ledgerTerms.frequency !== "DAILY"
+  && payment.principalCents > 0 && (!payment.mode || payment.mode === "MANUAL" || payment.mode === "PRINCIPAL_AMORTIZATION") && !operation.renewals.some((item) => item.paymentId === payment.id);
+function ConvertToInterestForm({ operation, payment, today, onClose, onChanged }: { operation: OperationView; payment: AllocatedPaymentView; today: string; onClose: () => void; onChanged: () => void }) {
+  const [confirmed, setConfirmed] = useState(false);
+  const { pending, feedback, onSubmit } = useFormAction(convertPaymentToInterestAction, () => { onChanged(); onClose(); });
+  const plan = planInterestConversion(operation.ledgerTerms, operation.payments, payment.id, today, formatMoney);
+  return (
+    <form className="form-grid edit-payment-form" onSubmit={onSubmit} aria-label="Converter para juros" data-testid="convert-interest-form">
+      <input type="hidden" name="paymentId" value={payment.id} />
+      <p className="field-wide"><strong>Converter para juros</strong> · hoje: {paymentLabel(payment)} (juros {formatMoney(payment.interestCents)}, principal {formatMoney(payment.principalCents)}). O valor e a data continuam iguais; o principal abatido volta para o saldo do principal.</p>
+      {!plan.ok ? <p className="form-feedback form-feedback-warning field-wide" data-testid="convert-interest-error">{plan.error}</p> : (
+        <>
+          <div className="operation-preview field-wide" aria-live="polite">
+            <div><span>Este recebimento passa a</span><strong>Juros {formatMoney(plan.item.interestCents)}{plan.item.principalCents > 0 ? ` + principal ${formatMoney(plan.item.principalCents)}` : ""}</strong></div>
+            <div><span>Juros recebidos após</span><strong>{formatMoney(plan.after.interestPaidCents)}</strong></div>
+            <div><span>Principal recebido após</span><strong>{formatMoney(plan.after.principalPaidCents)}</strong></div>
+            <div><span>Principal em aberto após</span><strong>{formatMoney(plan.after.principalRemainingCents)}</strong></div>
+            <div><span>Saldo após</span><strong>{formatMoney(plan.after.balanceCents)}</strong></div>
+            <div><span>Situação após</span><strong>{plan.after.state === "OVERDUE" ? "Em atraso" : plan.after.state === "DUE_TODAY" ? "Vence hoje" : plan.after.state === "PAID" ? "Quitada" : `Em dia · vence ${formatDate(plan.after.nextDueDate)}`}</strong></div>
+          </div>
+          <label className="field-check field-full"><input type="checkbox" name="confirm" value="yes" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> <span>Confirmo que este recebimento foi de juros.</span></label>
+          <div className="form-actions">
+            <button type="button" className="outline-button" onClick={onClose}>Cancelar</button>
+            <button className="primary-button" disabled={pending || !confirmed}><Icon name="check" size={16} /> {pending ? "Convertendo…" : "Converter para juros"}</button>
+          </div>
+        </>
+      )}
+      {!plan.ok && <div className="form-actions"><button type="button" className="outline-button" onClick={onClose}>Fechar</button></div>}
+      <Feedback feedback={feedback} />
+    </form>
+  );
+}
+
 function EditPaymentForm({ operation, payment, today, onClose, onChanged }: { operation: OperationView; payment: AllocatedPaymentView; today: string; onClose: () => void; onChanged: () => void }) {
   const [amount, setAmount] = useState(centsToInput(payment.amountCents));
   const [penalty, setPenalty] = useState(payment.penaltyCents ? centsToInput(payment.penaltyCents) : "");
@@ -1390,6 +1427,7 @@ function PaymentPanel({ operation, today, onClose, onChanged, readOnly = false }
   const pickPeriod = (item: { number: number; remainingCents: number }) => { setMode("INTEREST_ONLY_RENEWAL"); setNewDueDate(null); setPeriod(item.number); setAmount(centsToInput(item.remainingCents)); };
   const chosenPeriod = period !== null ? operation.periodViews.find((item) => item.number === period) : undefined;
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [convertingId, setConvertingId] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
   const [deferring, setDeferring] = useState<number | null>(null);
   const [deferNotice, setDeferNotice] = useState<string | null>(null);
@@ -1540,11 +1578,16 @@ function PaymentPanel({ operation, today, onClose, onChanged, readOnly = false }
             <ul>{operation.payments.map((payment) => (
               <li key={payment.id}>
                 <span>{formatDate(payment.paidAt)}</span><strong>{formatMoney(payment.amountCents)}</strong><span className={`status-chip ${payment.kind === "SETTLEMENT" ? "status-paid" : payment.kind === "RENEWAL" ? "status-renewal" : "status-active"}`}><i />{paymentLabel(payment)}</span>
-                {operation.status !== "CANCELED" && operation.status !== "RENEGOTIATED" && !operation.settlementPaymentId && !readOnly && editingId !== payment.id && <button type="button" className="outline-button payment-edit-button" onClick={() => setEditingId(payment.id)}>Editar pagamento</button>}
+                <span className="payment-row-actions">
+                  {operation.status !== "CANCELED" && operation.status !== "RENEGOTIATED" && !operation.settlementPaymentId && !readOnly && editingId !== payment.id && <button type="button" className="outline-button payment-edit-button" onClick={() => { setConvertingId(null); setEditingId(payment.id); }}>Editar pagamento</button>}
+                  {!readOnly && convertingId !== payment.id && editingId !== payment.id && convertibleToInterest(operation, payment) && <button type="button" className="outline-button payment-edit-button" data-action="convert-interest" onClick={() => { setEditingId(null); setConvertingId(payment.id); }}>Converter para juros</button>}
+                </span>
                 <small>Juros {formatMoney(payment.interestCents)} · Principal {formatMoney(payment.principalCents)}{renewalNote(payment)}{payment.notes ? ` · ${payment.notes}` : ""}</small>
                 {(payment.penaltyCents ?? 0) > 0 && <small className="payment-penalty" data-testid="payment-penalty">{PENALTY_LABEL} {formatMoney(payment.penaltyCents ?? 0)} (receita de multa, fora do saldo) · Total recebido {formatMoney(payment.amountCents + (payment.penaltyCents ?? 0))}</small>}
                 {(payment.revisions ?? []).map((revision) => <small key={revision.id} className="payment-revision">Corrigido em {formatDateTime(revision.editedAt)}{revision.editedBy ? ` por ${revision.editedBy}` : ""}: antes {formatMoney(revision.previousAmountCents)} em {formatDate(revision.previousPaidAt)}, depois {formatMoney(revision.amountCents)} em {formatDate(revision.paidAt)}.</small>)}
+                {(payment.reclassifications ?? []).map((item) => <small key={item.id} className="payment-revision" data-testid="payment-reclassification">{item.reason} Em {formatDateTime(item.createdAt)} por {item.authorizedBy}.</small>)}
                 {editingId === payment.id && <EditPaymentForm operation={operation} payment={payment} today={today} onClose={() => setEditingId(null)} onChanged={onChanged} />}
+                {convertingId === payment.id && <ConvertToInterestForm operation={operation} payment={payment} today={today} onClose={() => setConvertingId(null)} onChanged={onChanged} />}
               </li>
             ))}</ul>
           )}

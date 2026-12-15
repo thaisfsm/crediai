@@ -2,14 +2,14 @@ import "server-only";
 import { filledSteps } from "@/lib/credit/client-data-steps";
 import { and, asc, desc, eq, inArray, isNull, like, ne, or, sql } from "drizzle-orm";
 import { withManagerContext, withTenantContext } from "@/lib/auth/guards";
-import { accountManagers, capitalMovements, clientDocuments, clients, creditPolicies, creditProposalDocuments, creditProposalReviews, creditProposals, proposalLinks, operationRequests, investmentPriorContributions, loanOperationRevisions, installmentDeferrals, loanOperations, loanRenewals, paymentRevisions, payments, users, walletCycles, wallets } from "@/lib/db/schema";
+import { accountManagers, capitalMovements, clientDocuments, clients, creditPolicies, creditProposalDocuments, creditProposalReviews, creditProposals, proposalLinks, operationRequests, investmentPriorContributions, loanOperationRevisions, installmentDeferrals, loanOperations, loanRenewals, paymentReclassifications, paymentRevisions, payments, users, walletCycles, wallets } from "@/lib/db/schema";
 import { evaluateProposal, offerSummary } from "@/lib/credit/engine";
 import { cpfsWithOperations, openExposureByCpf } from "@/lib/credit/exposure";
 import { bankKeys } from "../bank-account";
 import { clientProfileKeys, type ClientProfile } from "./client-profile";
 import { todayIso } from "./format";
 import { PENALTY_KEY_PREFIX } from "./penalty";
-import { buildPortfolio, summarizeOperations, type ClientRecord, type DeferralRecord, type OperationCorrection, type PaymentRevisionRecord, type RenewalRecord } from "./portfolio";
+import { buildPortfolio, summarizeOperations, type ClientRecord, type DeferralRecord, type OperationCorrection, type PaymentReclassificationRecord, type PaymentRevisionRecord, type RenewalRecord } from "./portfolio";
 import { loadTenantPortfolios, penaltiesByPayment, toMovementRecord, toOperationRecord, toDeferralRecord, toPaymentRecord, toRenewalRecord } from "./summaries";
 
 // Todas as consultas rodam no contexto do tenant da sessão (RLS) e também filtram por tenant_id,
@@ -59,6 +59,12 @@ async function readPortfolioData(tx: PortfolioTx, tenantId: string, scope: Portf
       .innerJoin(loanOperations, eq(loanOperations.id, payments.operationId))
       .where(and(eq(paymentRevisions.tenantId, tenantId), cycleOf(loanOperations.cycleNumber), clientIn(loanOperations.clientId)))
       .orderBy(asc(paymentRevisions.editedAt));
+    // Reclassificações (Converter para juros): mostradas no histórico de pagamentos, com o antes no motivo.
+    const reclassificationRows = await tx.select({ reclassification: paymentReclassifications }).from(paymentReclassifications)
+      .innerJoin(payments, eq(payments.id, paymentReclassifications.paymentId))
+      .innerJoin(loanOperations, eq(loanOperations.id, payments.operationId))
+      .where(and(eq(paymentReclassifications.tenantId, tenantId), cycleOf(loanOperations.cycleNumber), clientIn(loanOperations.clientId)))
+      .orderBy(asc(paymentReclassifications.createdAt));
     const renewalRows = await tx.select({ renewal: loanRenewals }).from(loanRenewals)
       .innerJoin(loanOperations, eq(loanOperations.id, loanRenewals.operationId))
       .where(and(eq(loanRenewals.tenantId, tenantId), cycleOf(loanOperations.cycleNumber), clientIn(loanOperations.clientId)))
@@ -115,7 +121,7 @@ async function readPortfolioData(tx: PortfolioTx, tenantId: string, scope: Portf
     const draftDocumentRows = draftRows.length === 0 ? [] : await tx.select({ proposalId: creditProposalDocuments.proposalId, kind: creditProposalDocuments.kind })
       .from(creditProposalDocuments).where(and(eq(creditProposalDocuments.tenantId, tenantId), inArray(creditProposalDocuments.proposalId, draftRows.map((row) => row.id))));
     const [linkRow] = scope ? [] : await tx.select({ token: proposalLinks.token, enabled: proposalLinks.enabled }).from(proposalLinks).where(eq(proposalLinks.tenantId, tenantId));
-    return { wallet, cycleNumber, managerRows, policyRow, exposureByCpf, knownCpfs, proposalRows, proposalDocumentRows, proposalReviewRows, draftRows, draftDocumentRows, linkRow, requestRows, movementRows, penaltyRows, investorLinkedRows, clientRows, operationRows, paymentRows, revisionRows, renewalRows, deferralRows, correctionRows, documentRows, historyRows, closedCycles };
+    return { wallet, cycleNumber, managerRows, policyRow, exposureByCpf, knownCpfs, proposalRows, proposalDocumentRows, proposalReviewRows, draftRows, draftDocumentRows, linkRow, requestRows, movementRows, penaltyRows, investorLinkedRows, clientRows, operationRows, paymentRows, revisionRows, reclassificationRows, renewalRows, deferralRows, correctionRows, documentRows, historyRows, closedCycles };
 }
 
 // Quanto ainda cabe de principal a desembolsar: o mesmo cálculo da trava da Nova operação (máximo da política menos o principal emprestado da carteira toda).
@@ -151,6 +157,10 @@ function assemblePortfolio(data: PortfolioData, scoped: boolean) {
       editedBy: editorName ?? null,
     }]);
   }
+  const reclassificationsByPayment = new Map<string, PaymentReclassificationRecord[]>();
+  for (const { reclassification: row } of data.reclassificationRows) {
+    reclassificationsByPayment.set(row.paymentId, [...(reclassificationsByPayment.get(row.paymentId) ?? []), { id: row.id, reason: row.reason, createdAt: row.createdAt.toISOString(), authorizedBy: row.authorizedBy }]);
+  }
   const renewalsByOperation = new Map<string, RenewalRecord[]>();
   for (const { renewal } of data.renewalRows) {
     renewalsByOperation.set(renewal.operationId, [...(renewalsByOperation.get(renewal.operationId) ?? []), toRenewalRecord(renewal)]);
@@ -182,7 +192,7 @@ function assemblePortfolio(data: PortfolioData, scoped: boolean) {
     capitalMovements: data.movementRows.map(toMovementRecord),
     today: todayIso(),
     operations: data.operationRows.map(({ operation, clientName }) => ({ ...toOperationRecord(operation, clientName, renewalsByOperation.get(operation.id) ?? [], deferralsByOperation.get(operation.id) ?? []), corrections: correctionsByOperation.get(operation.id) ?? [] })),
-    payments: data.paymentRows.map(({ payment, clientName }) => toPaymentRecord(payment, clientName, revisionsByPayment.get(payment.id) ?? [], penalties.get(payment.id) ?? 0)),
+    payments: data.paymentRows.map(({ payment, clientName }) => ({ ...toPaymentRecord(payment, clientName, revisionsByPayment.get(payment.id) ?? [], penalties.get(payment.id) ?? 0), reclassifications: reclassificationsByPayment.get(payment.id) ?? [] })),
   });
   // Contagens por cliente para a exclusão: operações visíveis, em aberto e qualquer histórico (inclusive excluídas).
   const countBy = (rows: { clientId: string }[]) => {
