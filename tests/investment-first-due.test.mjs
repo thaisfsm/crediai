@@ -99,3 +99,56 @@ test("FD7. Só mudanças de datas, quantidade, valores ou resgate refazem o cron
   assert.equal(scheduleTermsChanged(alan, { ...alan, notes: "x", paymentMethod: "TRANSFER", investedOn: "2026-11-20" }), false, "observação, forma de pagamento e data do dinheiro não mexem no cronograma");
   assert.equal(scheduleTermsChanged(alan, { ...alan, installmentCount: 6 }), true);
 });
+
+test("FD8. Sincronização: mesmas linhas mudam só de data, no próprio registro (sem obrigação nova)", async () => {
+  const { scheduleSyncPlan } = await import("../src/lib/investors/rules.ts");
+  const plan = scheduleSyncPlan(alan, oldItems, new Set());
+  assert.equal(plan.kind, "dates");
+  assert.equal(plan.updates.length, 12);
+  assert.deepEqual(plan.updates.map((update) => update.id), oldItems.map((item) => item.id), "mesmos ids, nenhuma linha nova");
+  assert.deepEqual(plan.updates[0], { id: "ivs_0", from: "2026-12-13", to: "2026-12-18" });
+  assert.equal(plan.updates.at(-1).to, "2027-11-18");
+  // Depois de aplicado, nada mais a fazer (repetir não duplica nem muda).
+  const applied = oldItems.map((item, index) => ({ ...item, dueDate: plan.updates[index].to }));
+  assert.equal(scheduleSyncPlan(alan, applied, new Set()).kind, "none");
+});
+
+test("FD9. Parcelas pagas (total ou parcial) nunca mudam de data; só as sem pagamento são alinhadas", async () => {
+  const { scheduleSyncPlan } = await import("../src/lib/investors/rules.ts");
+  const plan = scheduleSyncPlan(alan, oldItems, new Set(["ivs_0", "ivs_1"]));
+  assert.equal(plan.kind, "dates");
+  assert.deepEqual(plan.blocked.map((item) => item.id), ["ivs_0", "ivs_1"]);
+  assert.equal(plan.updates.length, 10);
+  assert.ok(!plan.updates.some((update) => update.id === "ivs_0" || update.id === "ivs_1"));
+});
+
+test("FD10. Quantidade ou valores diferentes: substitui sem pagamento; com pagamento não mexe", async () => {
+  const { scheduleSyncPlan } = await import("../src/lib/investors/rules.ts");
+  const eleven = { ...alan, installmentCount: 11, maturityDate: "2027-10-18" };
+  const replace = scheduleSyncPlan(eleven, oldItems, new Set());
+  assert.equal(replace.kind, "replace");
+  assert.equal(replace.items.length, 11);
+  assert.equal(replace.items[0].dueDate, "2026-12-18");
+  assert.equal(scheduleSyncPlan(eleven, oldItems, new Set(["ivs_3"])).kind, "manual");
+  assert.equal(scheduleSyncPlan({ ...alan, yieldPaymentCents: 70000 }, oldItems, new Set(["ivs_0"])).kind, "manual", "valor diferente com pagamento");
+});
+
+test("FD11. Todas as periodicidades do módulo: 1º vencimento = início, seguintes pelo passo, ids preservados", async () => {
+  const { scheduleSyncPlan } = await import("../src/lib/investors/rules.ts");
+  const cases = [["MONTHLY", 12, 1], ["QUARTERLY", 4, 3], ["SEMIANNUAL", 2, 6], ["YEARLY", 2, 12]];
+  for (const [frequency, count, step] of cases) {
+    const contract = { ...alan, paymentFrequency: frequency, installmentCount: count, maturityDate: null };
+    const expected = contractScheduleItems(contract);
+    assert.equal(expected.length, count, frequency);
+    assert.equal(expected[0].dueDate, "2026-12-18", `${frequency}: 1º vencimento no início`);
+    const month = (iso) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7));
+    expected.slice(1).forEach((item, index) => assert.equal(month(item.dueDate) - month(expected[index].dueDate), step, `${frequency}: passo`));
+    const stale = expected.map((item, index) => ({ ...item, id: `x${index}`, number: index + 1, dueDate: item.dueDate.replace(/-18$/, "-13") }));
+    const plan = scheduleSyncPlan(contract, stale, new Set());
+    assert.equal(plan.kind, "dates", frequency);
+    assert.deepEqual(plan.updates.map((update) => update.to), expected.map((item) => item.dueDate));
+  }
+  // Pagamento único no vencimento: uma data, a do vencimento do contrato.
+  const single = contractScheduleItems({ ...alan, paymentFrequency: "AT_MATURITY", installmentCount: 1 });
+  assert.deepEqual(single.map((item) => [item.dueDate, item.yieldCents, item.principalCents]), [["2027-11-18", 60000, 2000000]]);
+});

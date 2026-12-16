@@ -119,10 +119,11 @@ function ScheduleMismatchNotice({ data, onDone }: { data: InvestmentDetail; onDo
         <form className="row-actions" onSubmit={rebuild.onSubmit}>
           <input type="hidden" name="investmentId" value={data.investment.id} />
           <input type="hidden" name="seen" value={data.schedule.version} />
-          <button type="submit" className="primary-button" disabled={rebuild.pending}>{rebuild.pending ? "Refazendo…" : "Refazer cronograma pelo contrato"}</button>
+          <button type="submit" className="primary-button" disabled={rebuild.pending}>{rebuild.pending ? "Atualizando…" : "Refazer cronograma pelo contrato"}</button>
           <Feedback feedback={rebuild.feedback} />
         </form>
-      ) : <p>Há pagamentos registrados neste contrato: ajuste as linhas ainda não pagas uma a uma.</p>}
+      ) : <p>Há pagamentos registrados neste contrato e o cronograma não pode ser alinhado sozinho: ajuste as linhas ainda não pagas uma a uma.</p>}
+      {mismatch.canRebuild && mismatch.blockedPaid > 0 && <p>{mismatch.blockedPaid} {mismatch.blockedPaid === 1 ? "parcela já paga mantém" : "parcelas já pagas mantêm"} a data original; só as parcelas sem pagamento mudam de data.</p>}
     </div>
   );
 }

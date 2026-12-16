@@ -26,13 +26,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/&nbsp;| /g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const TODAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const daysAgo = (days) => { const date = new Date(`${TODAY}T00:00:00Z`); date.setUTCDate(date.getUTCDate() - days); return date.toISOString().slice(0, 10); };
-// Dia 10 de N meses atrás/à frente (início de contrato fictício) e dia `day` de um mês relativo a hoje.
-const monthDay = (offset, day) => {
-  const [year, month] = TODAY.split("-").map(Number);
-  const index = year * 12 + month - 1 + offset, y = Math.floor(index / 12), m = (index % 12) + 1;
-  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return `${y}-${String(m).padStart(2, "0")}-${String(Math.min(day, last)).padStart(2, "0")}`;
-};
 const br = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
 after(async () => { await sql.end(); });
 
@@ -112,11 +105,18 @@ test("PV2. Edição do início/dia refaz o cronograma sem pagamento (era o erro:
   ids.edited = old.id;
   assert.equal((await datesOf(ids.edited))[0].slice(0, 10), CONTRACTED);
   const before = await count("investment_revision", `investment_id = '${ids.edited}'`);
+  const idsBefore = (await admin(`select string_agg(id, ',' order by number) x from investment_schedule_item where investment_id = '${ids.edited}'`))[0].x;
   const updated = await investorAction(robério, "updateInvestmentAction", { investmentId: ids.edited, ...contract(ids.investor, { status: "ACTIVE" }) });
   assert.equal(updated?.ok, true, JSON.stringify(updated));
-  assert.match(updated.message, /Cronograma refeito pelo contrato: 12 pagamentos/);
+  assert.match(updated.message, /Cronograma atualizado pelo contrato: 12 pagamentos/);
   assert.deepEqual(await datesOf(ids.edited), expected);
-  assert.equal(await count("investment_revision", `investment_id = '${ids.edited}' and kind = 'SCHEDULE' and description = 'Cronograma refeito a partir do contrato alterado'`), 1);
+  assert.equal((await admin(`select string_agg(id, ',' order by number) x from investment_schedule_item where investment_id = '${ids.edited}'`))[0].x, idsBefore, "mesmas obrigações (mesmo id), nenhuma criada");
+  assert.equal(await count("investment_revision", `investment_id = '${ids.edited}' and kind = 'SCHEDULE' and description like 'Cronograma atualizado pelo contrato alterado (12 datas atualizadas)%'`), 1);
+  // A mesma edição repetida não muda nem duplica nada.
+  assert.equal((await investorAction(robério, "updateInvestmentAction", { investmentId: ids.edited, ...contract(ids.investor, { status: "ACTIVE" }) }))?.ok, true);
+  assert.deepEqual(await datesOf(ids.edited), expected);
+  assert.equal(await count("investment_schedule_item", `investment_id = '${ids.edited}'`), 12);
+  assert.equal(await count("investment_revision", `investment_id = '${ids.edited}' and kind = 'SCHEDULE' and description like 'Cronograma atualizado%'`), 1);
   assert.ok(await count("investment_revision", `investment_id = '${ids.edited}'`) >= before + 2, "histórico do contrato e do cronograma");
   // Editar só a observação não mexe no cronograma.
   const ids1 = await admin(`select string_agg(id, ',' order by id) x from investment_schedule_item where investment_id = '${ids.edited}'`);
@@ -149,6 +149,7 @@ test("PV3. Cronograma antigo gravado (dia da contratação) é apontado e refeit
   assert.deepEqual(await datesOf(ids.contract), expected);
   assert.equal(await available("ten_roberio"), capital, "capital intacto");
   assert.equal(await count("investment_payment", `investment_id = '${ids.contract}'`), 0);
+  assert.equal(await count("investment_schedule_item", `investment_id = '${ids.contract}'`), 12, "sem obrigação duplicada");
   const after = await page(robério, `/investidores/investimentos/${ids.contract}`);
   assert.doesNotMatch(after.html, /não segue o contrato/);
   assert.match(after.html, /Nenhuma vencida/);
@@ -156,6 +157,15 @@ test("PV3. Cronograma antigo gravado (dia da contratação) é apontado e refeit
   const payables = await page(robério, `/contas-a-pagar`);
   assert.match(payables.html, /Vencidas R\$ 0,00 Nada em atraso/);
   assert.match(payables.html, /Próximos 7 dias R\$ 1\.200,00 2 obrigações/, "o 1º rendimento dos dois contratos (dia do início) está entre os próximos");
+  const overdueTab = await page(robério, `/contas-a-pagar?aba=vencidos`);
+  assert.doesNotMatch(overdueTab.html, /Alan Fictício .{0,80}Contrato PV-1/, "nada do contrato em Vencidos");
+  const nextTab = await page(robério, `/contas-a-pagar?aba=proximos`);
+  assert.match(nextTab.html, new RegExp(`Contrato PV-1 · parcela 1 ${br(START)}`));
+  assert.doesNotMatch(nextTab.html, new RegExp(br(wrong[0].slice(0, 10))), "data antiga não aparece");
+  // Dashboard: mesmo resumo, sem vencidas e com o rendimento do Alan entre os próximos compromissos.
+  const dashboard = await page(robério, "/");
+  assert.doesNotMatch(dashboard.html, /obrigaç(ão|ões) vencidas? contin/);
+  assert.match(dashboard.html, /Próximos compromissos .{0,200}Alan Fictício/);
 });
 
 test("PV4. Com pagamento registrado nada é refeito; pagamento e capital intactos; outra carteira não refaz", async () => {
@@ -179,7 +189,7 @@ test("PV4. Com pagamento registrado nada é refeito; pagamento e capital intacto
   const changed = await datesOf(ids.edited);
   const edit = await investorAction(robério, "updateInvestmentAction", { investmentId: ids.edited, ...pastContract({ status: "ACTIVE", installmentCount: "11", termCount: "11" }) });
   assert.equal(edit?.ok, true, JSON.stringify(edit));
-  assert.match(edit.message, /já tem pagamentos registrados e não foi alterado/);
+  assert.match(edit.message, /há pagamentos registrados: as linhas não foram alteradas/);
   assert.deepEqual(await datesOf(ids.edited), changed);
   const html = await fetch(`${BASE}/investidores/investimentos/${ids.edited}`, { headers: { cookie: robério } }).then((r) => r.text());
   const version = html.match(/name="seen" value="([^"]+)"/)?.[1] ?? "";
@@ -195,4 +205,39 @@ test("PV4. Com pagamento registrado nada é refeito; pagamento e capital intacto
   assert.equal(forged?.ok, false);
   assert.match(forged.error, /não encontrado/);
   assert.deepEqual(await datesOf(ids.contract), expected);
+});
+
+test("PV5. Pagamento parcial: a parcela paga fica com a data original; as demais são alinhadas no próprio registro", async () => {
+  const pastStart = daysAgo(10), pastDay = pastStart.slice(8, 10);
+  const terms = contract(ids.investor, { startDate: pastStart, dueDay: pastDay, maturityDate: "", investedOn: RECEIVED });
+  const created = await investorAction(robério, "createInvestmentAction", { ...terms, contractNumber: "PV-5" });
+  assert.equal(created?.ok, true, JSON.stringify(created));
+  const contractId = created.id;
+  assert.equal((await action(robério, "registerInvestmentEntryAction", { investmentId: contractId, amountCents: "2000000", enteredOn: RECEIVED, confirm: "1", confirmBeforeCycle: "1", requestId: requestId() }))?.ok, true);
+  const firstItem = await one(`select id from investment_schedule_item where investment_id = '${contractId}' order by due_date limit 1`);
+  assert.equal((await action(robério, "registerInvestmentPaymentAction", { scheduleItemId: firstItem, kind: "YIELD", amount: "300,00", paidOn: TODAY, method: "PIX", reference: "", notes: "", requestId: requestId() }))?.ok, true);
+  const expectedDates = await datesOf(contractId);
+  const payments = await admin(`select row(p.*)::text x from investment_payment p where investment_id = '${contractId}' order by id`);
+  const capital = await available("ten_roberio");
+  const idsBefore = (await admin(`select string_agg(id, ',' order by number) x from investment_schedule_item where investment_id = '${contractId}'`))[0].x;
+  // Cronograma antigo: todas as linhas 2 dias antes (inclusive a paga parcialmente).
+  await admin(`update investment_schedule_item set due_date = due_date - 2 where investment_id = '${contractId}'`);
+  const html = await fetch(`${BASE}/investidores/investimentos/${contractId}`, { headers: { cookie: robério } }).then((r) => r.text());
+  assert.match(text(html), /1 parcela já paga mantém a data original/);
+  const version = html.match(/name="seen" value="([^"]+)"/)?.[1];
+  assert.ok(version);
+  const result = await investorAction(robério, "rebuildInvestmentScheduleFromContractAction", { investmentId: contractId, seen: version });
+  assert.equal(result?.ok, true, JSON.stringify(result));
+  assert.match(result.message, /11 datas alteradas\. 1 parcela já paga ficou com a data original/);
+  const now = await datesOf(contractId);
+  assert.notEqual(now[0], expectedDates[0], "parcela paga parcialmente não muda de data");
+  assert.deepEqual(now.slice(1), expectedDates.slice(1), "demais alinhadas ao contrato");
+  assert.equal((await admin(`select string_agg(id, ',' order by number) x from investment_schedule_item where investment_id = '${contractId}'`))[0].x, idsBefore, "mesmos registros");
+  assert.deepEqual(await admin(`select row(p.*)::text x from investment_payment p where investment_id = '${contractId}' order by id`), payments, "pagamento intacto");
+  assert.equal(await available("ten_roberio"), capital, "capital intacto");
+  // Repetir: só a paga diverge → nada a gravar.
+  const html2 = await fetch(`${BASE}/investidores/investimentos/${contractId}`, { headers: { cookie: robério } }).then((r) => r.text());
+  const again = await investorAction(robério, "rebuildInvestmentScheduleFromContractAction", { investmentId: contractId, seen: html2.match(/name="seen" value="([^"]+)"/)?.[1] ?? "" });
+  assert.equal(again?.ok, false);
+  assert.deepEqual(await datesOf(contractId), now);
 });
