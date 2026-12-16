@@ -11,7 +11,7 @@ import { MoneyInput } from "../money-input";
 import { PayObligationButton } from "../contas-a-pagar/payables-ui";
 import { EmptyPanel, Feedback, useFormAction } from "../portfolio-pages";
 import { Icon } from "../ui-icon";
-import { addInvestmentScheduleItemAction, deleteInvestmentScheduleItemAction, saveInvestmentScheduleLinesAction, updateInvestmentScheduleItemAction } from "./actions";
+import { addInvestmentScheduleItemAction, deleteInvestmentScheduleItemAction, rebuildInvestmentScheduleFromContractAction, saveInvestmentScheduleLinesAction, updateInvestmentScheduleItemAction } from "./actions";
 
 type Line = InvestmentDetail["schedule"]["lines"][number];
 const moneyInput = (cents: number) => (cents ? centsToInput(cents) : "");
@@ -22,7 +22,7 @@ export function LineStatusChip({ status }: { status: LineStatus }) {
 
 // Painel do contrato: tudo somado dos registros (valor do contrato, cronograma digitado e baixas). Nenhum valor vem de
 // taxa, não há juros de atraso nem multa, e nada vira pago só porque a data passou.
-export function PositionSection({ data }: { data: InvestmentDetail }) {
+export function PositionSection({ data, onDone }: { data: InvestmentDetail; onDone?: () => void }) {
   const { position, divergences, investment } = data;
   const received = position.principalReceived;
   const cells: [string, string, string?][] = [
@@ -51,6 +51,7 @@ export function PositionSection({ data }: { data: InvestmentDetail }) {
           <ul className="divergence-list">{divergences.map((problem) => <li key={problem}>{problem}</li>)}</ul>
         </div>
       )}
+      {data.scheduleMismatch && investment.status !== "CANCELED" && investment.status !== "CLOSED" && <ScheduleMismatchNotice data={data} onDone={onDone ?? (() => {})} />}
     </section>
   );
 }
@@ -103,6 +104,26 @@ export function ScheduleSection({ data, onDone }: { data: InvestmentDetail; onDo
         </>
       )}
     </section>
+  );
+}
+
+// Cronograma gravado diferente do contrato (ex.: montado antes de a data de início mudar): mostra as datas pelo contrato
+// e, sem pagamento registrado, oferece refazer o cronograma (o servidor confere tudo de novo).
+function ScheduleMismatchNotice({ data, onDone }: { data: InvestmentDetail; onDone: () => void }) {
+  const mismatch = data.scheduleMismatch!;
+  const rebuild = useFormAction(rebuildInvestmentScheduleFromContractAction, onDone);
+  return (
+    <div role="note" aria-label="Cronograma diferente do contrato" className="form-feedback form-feedback-warning">
+      <p>Pelo contrato, os pagamentos vão de <strong>{formatDate(mismatch.expectedFirst)}</strong> a <strong>{formatDate(mismatch.expectedLast)}</strong> ({mismatch.expectedCount} {mismatch.expectedCount === 1 ? "pagamento" : "pagamentos"}), mas o cronograma gravado começa em {formatDate(mismatch.currentFirst)}. A situação (em dia ou vencida) segue o cronograma gravado.</p>
+      {mismatch.canRebuild ? (
+        <form className="row-actions" onSubmit={rebuild.onSubmit}>
+          <input type="hidden" name="investmentId" value={data.investment.id} />
+          <input type="hidden" name="seen" value={data.schedule.version} />
+          <button type="submit" className="primary-button" disabled={rebuild.pending}>{rebuild.pending ? "Refazendo…" : "Refazer cronograma pelo contrato"}</button>
+          <Feedback feedback={rebuild.feedback} />
+        </form>
+      ) : <p>Há pagamentos registrados neste contrato: ajuste as linhas ainda não pagas uma a uma.</p>}
+    </div>
   );
 }
 

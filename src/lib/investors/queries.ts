@@ -11,7 +11,7 @@ import { buildObligations, entryDateOf } from "./payables";
 import { loadInvestmentCash } from "./payables-queries";
 import { contractDataHash, contractSource, contractorData, loadContractor } from "./contract-source";
 import {
-  INVESTORS_PAGE_SIZE, investorFilters, personTypeOf, scheduleTotals, scheduleVersion, summarizeInvestments,
+  INVESTORS_PAGE_SIZE, contractScheduleMismatch, contractScheduleMismatchText, investorFilters, personTypeOf, scheduleTotals, scheduleVersion, summarizeInvestments,
   type DocumentKind, type InvestmentPaymentMethod, type InvestmentStatus, type InvestorDocumentKind, type InvestorStatus, type PaymentFrequency, type RatePeriod, type RedemptionRule, type TermUnit,
 } from "./rules";
 
@@ -271,6 +271,12 @@ export async function loadInvestmentDetail(investmentId: string) {
     const lines = scheduleLines(scheduleRows, cash.payments, row.investment.status, today, { renewed: Boolean(renewal.child) });
     const position = investmentPosition({ investment: row.investment, lines, entryCents: cash.entry?.amountCents ?? null, priorContribution: Boolean(cash.prior), today, renewedFrom: Boolean(renewal.parent), renewed: Boolean(renewal.child) });
     const divergences = investmentDivergences({ investment: row.investment, lines, entryCents: cash.entry?.amountCents ?? null, renewed: Boolean(renewal.child) });
+    // Cronograma gravado × contrato (a data de início é o 1º pagamento): a diferença é apontada e, sem pagamento
+    // registrado, a tela oferece refazer o cronograma pelo contrato. Nada é corrigido sozinho ao abrir a tela.
+    const mismatch = row.investment.status === "ACTIVE" || row.investment.status === "PENDING_SIGNATURE"
+      ? contractScheduleMismatch({ ...row.investment, termUnit: row.investment.termUnit, redemptionRule: row.investment.redemptionRule }, scheduleRows) : null;
+    if (mismatch) divergences.unshift(contractScheduleMismatchText(mismatch));
+    const scheduleMismatch = mismatch ? { canRebuild: cash.payments.length === 0, expectedFirst: mismatch.expectedFirst, expectedLast: mismatch.expectedLast, expectedCount: mismatch.expectedCount, currentFirst: mismatch.currentFirst } : null;
     // Contas do investidor para escolher no contrato: as em uso e a já escolhida (mesmo se retirada depois).
     const bankAccounts = (await loadBankAccountViews(tx, row.investment.tenantId, row.investor.id)).filter((account) => !account.archivedAt || account.id === row.investment.bankAccountId);
     const contractorRow = await loadContractor(tx, row.investment.tenantId);
@@ -288,6 +294,7 @@ export async function loadInvestmentDetail(investmentId: string) {
       schedule: { items: scheduleRows.map(({ updatedAt, ...item }) => ({ ...item, updatedAt: updatedAt.toISOString() })), lines, totals: scheduleTotals(scheduleRows), version: scheduleVersion(scheduleRows) },
       position,
       divergences,
+      scheduleMismatch,
       renewal,
       bankAccounts,
       cash: { ...cash, today: todayIso(), entryDate: entryDateOf(row.investment), obligations, paidItemIds: [...new Set(cash.payments.map((payment) => payment.scheduleItemId))] },

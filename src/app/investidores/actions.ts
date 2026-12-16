@@ -16,7 +16,7 @@ import { contractFonts } from "@/lib/investors/contract-fonts";
 import { renderContractPdf } from "@/lib/investors/contract-pdf";
 import { contractDataHash, contractSource, loadContractor, loadPaymentDates } from "@/lib/investors/contract-source";
 import {
-  DOCUMENT_KINDS, INVESTOR_DOCUMENT_KINDS, MAX_SCHEDULE_ITEMS, contractScheduleItems, investmentChanges, investmentFields, investorAddressKeys, investorFields, parseDocumentKind, parseInvestorDocumentKind,
+  DOCUMENT_KINDS, INVESTOR_DOCUMENT_KINDS, MAX_SCHEDULE_ITEMS, contractScheduleItems, contractScheduleMismatch, investmentChanges, scheduleTermsChanged, investmentFields, investorAddressKeys, investorFields, parseDocumentKind, parseInvestorDocumentKind,
   scheduleDateProblem, scheduleItemFields, scheduleLinesFields, scheduleSummary, scheduleVersion,
   type InvestmentValues, type InvestorValues, type PersonType, type ScheduleItemValues, type TermUnit, type InvestmentPaymentMethod,
 } from "@/lib/investors/rules";
@@ -181,6 +181,37 @@ async function createContractSchedule(tx: TenantTransaction, scope: Parameters<P
   return items.length;
 }
 
+function investmentValuesOf(investment: typeof investments.$inferSelect): InvestmentValues {
+  return {
+    amountCents: investment.amountCents, agreedRateBps: investment.agreedRateBps, ratePeriod: investment.ratePeriod, startDate: investment.startDate,
+    maturityDate: investment.maturityDate, dueDay: investment.dueDay, notes: investment.notes, status: investment.status,
+    contractNumber: investment.contractNumber, investedOn: investment.investedOn, termMonths: investment.termMonths,
+    paymentFrequency: investment.paymentFrequency as InvestmentValues["paymentFrequency"], installmentCount: investment.installmentCount,
+    contractedOn: investment.contractedOn, termCount: investment.termCount, termUnit: investment.termUnit as TermUnit | null, paymentMethod: investment.paymentMethod as InvestmentPaymentMethod | null,
+    bankAccountId: investment.bankAccountId, yieldTerms: investment.yieldTerms, principalTerms: investment.principalTerms,
+    redemptionRule: investment.redemptionRule as InvestmentValues["redemptionRule"], redemptionDays: investment.redemptionDays, yieldPaymentCents: investment.yieldPaymentCents,
+  };
+}
+
+// Refaz o cronograma pelo contrato: só sem nenhum pagamento registrado (as baixas e o capital nunca são tocados) e só
+// quando o contrato diz o bastante. Substitui as linhas na mesma transação e grava histórico e auditoria.
+async function rebuildContractSchedule(tx: TenantTransaction, scope: Parameters<Parameters<typeof withInvestorContext>[0]>[1], investment: { id: string; tenantId: string }, investorName: string, values: InvestmentValues, description: string) {
+  const items = contractScheduleItems(values);
+  if (!items || items.length === 0) return null;
+  const current = await tx.select().from(investmentScheduleItems)
+    .where(and(eq(investmentScheduleItems.investmentId, investment.id), eq(investmentScheduleItems.tenantId, investment.tenantId)))
+    .orderBy(asc(investmentScheduleItems.dueDate), asc(investmentScheduleItems.number)).for("update");
+  if (current.length === 0 || !contractScheduleMismatch(values, current)) return null;
+  const [paid] = await tx.select({ id: investmentPayments.id }).from(investmentPayments)
+    .where(and(eq(investmentPayments.investmentId, investment.id), eq(investmentPayments.tenantId, investment.tenantId))).limit(1);
+  if (paid) return null;
+  await tx.delete(investmentScheduleItems).where(and(eq(investmentScheduleItems.investmentId, investment.id), eq(investmentScheduleItems.tenantId, investment.tenantId)));
+  await tx.insert(investmentScheduleItems).values(items.map((item, index) => ({ id: id("ivs"), tenantId: investment.tenantId, investmentId: investment.id, number: index + 1, ...item, createdByUserId: scope.user.id })));
+  const context = { investment, investorName, items: current } as unknown as ScheduleContext;
+  // A auditoria é gravada por quem chama, na mesma transação (com o resumo antes/depois devolvido aqui).
+  return { count: items.length, revision: await recordScheduleRevision(tx, scope.user.id, context, items, description) };
+}
+
 export async function createInvestmentAction(data: FormData): Promise<InvestorActionResult> {
   const read = reader(data);
   const investorId = read("investorId", 80);
@@ -249,15 +280,7 @@ export async function updateInvestmentAction(data: FormData): Promise<InvestorAc
     if ((cash.entry || cash.prior || cash.paidItemIds.size > 0) && fields.values.status === "CANCELED" && investment.status !== "CANCELED") {
       return { ok: false, error: "Este contrato já está ligado ao capital (entrada, aporte anterior indicado ou pagamentos registrados) e não pode ser cancelado. A regra para desfazer esses lançamentos ainda não foi definida." };
     }
-    const beforeValues: InvestmentValues = {
-      amountCents: investment.amountCents, agreedRateBps: investment.agreedRateBps, ratePeriod: investment.ratePeriod, startDate: investment.startDate,
-      maturityDate: investment.maturityDate, dueDay: investment.dueDay, notes: investment.notes, status: investment.status,
-      contractNumber: investment.contractNumber, investedOn: investment.investedOn, termMonths: investment.termMonths,
-      paymentFrequency: investment.paymentFrequency as InvestmentValues["paymentFrequency"], installmentCount: investment.installmentCount,
-      contractedOn: investment.contractedOn, termCount: investment.termCount, termUnit: investment.termUnit as TermUnit | null, paymentMethod: investment.paymentMethod as InvestmentPaymentMethod | null,
-      bankAccountId: investment.bankAccountId, yieldTerms: investment.yieldTerms, principalTerms: investment.principalTerms,
-      redemptionRule: investment.redemptionRule as InvestmentValues["redemptionRule"], redemptionDays: investment.redemptionDays, yieldPaymentCents: investment.yieldPaymentCents,
-    };
+    const beforeValues = investmentValuesOf(investment);
     // O prazo no formato anterior (term_months) vem preenchido no formulário em meses e é gravado no formato novo
     // (term_count/term_unit); o texto ("12 meses") é o mesmo, então não conta como alteração.
     const afterValues = fields.values;
@@ -272,9 +295,23 @@ export async function updateInvestmentAction(data: FormData): Promise<InvestorAc
     }
     if (JSON.stringify(dataBefore) !== JSON.stringify(dataAfter)) await audit(tx, scope, investment.tenantId, "INVESTMENT_UPDATED", "investment", investment.id, dataBefore, dataAfter, `Investimento de ${current.investorName} alterado`);
     if (statusBefore !== statusAfter) await audit(tx, scope, investment.tenantId, "INVESTMENT_STATUS_CHANGED", "investment", investment.id, { status: statusBefore }, { status: statusAfter }, `Status do investimento de ${current.investorName} alterado`);
-    // Contrato sem cronograma e com dados suficientes: monta o cronograma (nunca mexe em um cronograma que já existe).
-    const autoCount = afterValues.status === "ACTIVE" ? await createContractSchedule(tx, scope, { id: investment.id, tenantId: investment.tenantId }, current.investorName, afterValues) : 0;
-    return { ok: true, message: `Investimento atualizado.${autoCount ? ` Cronograma montado com ${autoCount} ${autoCount === 1 ? "pagamento" : "pagamentos"}.` : ""}`, id: investment.id };
+    // Datas, quantidade ou valores do contrato mudaram: o cronograma montado antes segue o contrato antigo (era o caso de
+    // um contrato com início alterado de 13/11 para 18/12 que continuava vencendo no dia 13). Sem pagamento registrado,
+    // o cronograma é refeito pelo contrato novo na mesma transação; com pagamento, nada é mexido e a tela aponta a diferença.
+    let rebuilt = 0, keptPaid = false;
+    if (afterValues.status === "ACTIVE" && scheduleTermsChanged(beforeValues, afterValues)) {
+      if (cash.paidItemIds.size > 0) keptPaid = true;
+      else {
+        const done = await rebuildContractSchedule(tx, scope, { id: investment.id, tenantId: investment.tenantId }, current.investorName, afterValues, "Cronograma refeito a partir do contrato alterado");
+        if (done) { await audit(tx, scope, ...done.revision); rebuilt = done.count; }
+      }
+    }
+    // Contrato sem cronograma e com dados suficientes: monta o cronograma.
+    const autoCount = !rebuilt && afterValues.status === "ACTIVE" ? await createContractSchedule(tx, scope, { id: investment.id, tenantId: investment.tenantId }, current.investorName, afterValues) : 0;
+    const note = rebuilt ? ` Cronograma refeito pelo contrato: ${rebuilt} ${rebuilt === 1 ? "pagamento" : "pagamentos"}.`
+      : autoCount ? ` Cronograma montado com ${autoCount} ${autoCount === 1 ? "pagamento" : "pagamentos"}.`
+      : keptPaid ? " O cronograma já tem pagamentos registrados e não foi alterado: confira as datas na tela do investimento." : "";
+    return { ok: true, message: `Investimento atualizado.${note}`, id: investment.id };
   }).catch((error) => {
     if (duplicateContractNumber(error)) return CONTRACT_NUMBER_ERROR;
     throw error;
@@ -369,6 +406,33 @@ export async function saveInvestmentScheduleLinesAction(data: FormData): Promise
     const description = replacing ? (context.items.length > 0 ? "Cronograma substituído" : "Cronograma montado") : `${lines.items.length} ${lines.items.length === 1 ? "pagamento incluído" : "pagamentos incluídos"} no cronograma`;
     await audit(tx, scope, ...(await recordScheduleRevision(tx, scope.user.id, context, [...itemValues(kept), ...lines.items], description)));
     return { ok: true, message: `${lines.items.length} ${lines.items.length === 1 ? "pagamento gravado" : "pagamentos gravados"} no cronograma.`, id: investment.id };
+  });
+  if (result.ok) refresh();
+  return result;
+}
+
+// "Refazer cronograma pelo contrato": para um cronograma gravado que não segue o contrato (ex.: montado antes de a data
+// de início ser alterada). Só sem nenhum pagamento registrado; confere a versão vista na tela (clique repetido não grava
+// duas vezes). Nada no capital, nas baixas ou nos valores do contrato muda.
+export async function rebuildInvestmentScheduleFromContractAction(data: FormData): Promise<InvestorActionResult> {
+  const read = reader(data);
+  const investmentId = read("investmentId", 80);
+  if (!investmentId) return { ok: false, error: "Investimento inválido." };
+  const result = await withInvestorContext(async (tx, scope): Promise<InvestorActionResult> => {
+    const context = await lockSchedule(tx, scope, investmentId);
+    if ("ok" in context) return context;
+    const { investment } = context;
+    const seen = read("seen", 40);
+    if (seen !== scheduleVersion(context.items)) return { ok: false, error: "O cronograma mudou desde que você abriu a tela. Nada foi gravado: atualize a página e confira." };
+    if ((await cashOf(tx, investment)).paidItemIds.size > 0) return { ok: false, error: "Este cronograma já tem pagamentos registrados e não pode ser refeito. Ajuste as linhas ainda não pagas uma a uma." };
+    const values = investmentValuesOf(investment);
+    if (!contractScheduleItems(values)) return { ok: false, error: "O contrato não tem periodicidade, quantidade de pagamentos e rendimento de cada pagamento suficientes para montar o cronograma." };
+    if (!contractScheduleMismatch(values, context.items)) return { ok: false, error: "O cronograma já segue o contrato. Nada foi alterado." };
+    const done = await rebuildContractSchedule(tx, scope, { id: investment.id, tenantId: investment.tenantId }, context.investorName, values, "Cronograma refeito a partir do contrato");
+    if (!done) return { ok: false, error: "Nada foi alterado." };
+    await audit(tx, scope, ...done.revision);
+    const count = done.count;
+    return { ok: true, message: `Cronograma refeito pelo contrato: ${count} ${count === 1 ? "pagamento" : "pagamentos"}.`, id: investment.id };
   });
   if (result.ok) refresh();
   return result;
