@@ -11,7 +11,7 @@ import { buildObligations, entryDateOf } from "./payables";
 import { loadInvestmentCash } from "./payables-queries";
 import { contractDataHash, contractSource, contractorData, loadContractor } from "./contract-source";
 import {
-  INVESTORS_PAGE_SIZE, contractScheduleMismatch, contractScheduleMismatchText, investorFilters, personTypeOf, scheduleTotals, scheduleVersion, summarizeInvestments,
+  INVESTORS_PAGE_SIZE, contractScheduleMismatch, contractScheduleMismatchText, scheduleSyncPlan, investorFilters, personTypeOf, scheduleTotals, scheduleVersion, summarizeInvestments,
   type DocumentKind, type InvestmentPaymentMethod, type InvestmentStatus, type InvestorDocumentKind, type InvestorStatus, type PaymentFrequency, type RatePeriod, type RedemptionRule, type TermUnit,
 } from "./rules";
 
@@ -276,7 +276,8 @@ export async function loadInvestmentDetail(investmentId: string) {
     const mismatch = row.investment.status === "ACTIVE" || row.investment.status === "PENDING_SIGNATURE"
       ? contractScheduleMismatch({ ...row.investment, termUnit: row.investment.termUnit, redemptionRule: row.investment.redemptionRule }, scheduleRows) : null;
     if (mismatch) divergences.unshift(contractScheduleMismatchText(mismatch));
-    const scheduleMismatch = mismatch ? { canRebuild: cash.payments.length === 0, expectedFirst: mismatch.expectedFirst, expectedLast: mismatch.expectedLast, expectedCount: mismatch.expectedCount, currentFirst: mismatch.currentFirst } : null;
+    const syncPlan = mismatch ? scheduleSyncPlan({ ...row.investment, termUnit: row.investment.termUnit, redemptionRule: row.investment.redemptionRule }, scheduleRows, new Set(cash.payments.map((payment) => payment.scheduleItemId))) : null;
+    const scheduleMismatch = mismatch ? { canRebuild: syncPlan?.kind === "replace" || (syncPlan?.kind === "dates" && syncPlan.updates.length > 0), blockedPaid: syncPlan?.kind === "dates" ? syncPlan.blocked.length : 0, expectedFirst: mismatch.expectedFirst, expectedLast: mismatch.expectedLast, expectedCount: mismatch.expectedCount, currentFirst: mismatch.currentFirst } : null;
     // Contas do investidor para escolher no contrato: as em uso e a já escolhida (mesmo se retirada depois).
     const bankAccounts = (await loadBankAccountViews(tx, row.investment.tenantId, row.investor.id)).filter((account) => !account.archivedAt || account.id === row.investment.bankAccountId);
     const contractorRow = await loadContractor(tx, row.investment.tenantId);

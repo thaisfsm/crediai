@@ -523,6 +523,36 @@ export function contractScheduleMismatch(values: Parameters<typeof contractSched
   if (current.length === wanted.length && current.every((item, index) => key(item) === key(wanted[index]))) return null;
   return { expected: wanted, currentFirst: current[0].dueDate, expectedFirst: wanted[0].dueDate, currentLast: current[current.length - 1].dueDate, expectedLast: wanted[wanted.length - 1].dueDate, currentCount: current.length, expectedCount: wanted.length };
 }
+// Plano para alinhar o cronograma gravado ao contrato sem perder a identidade das obrigações (Contas a pagar usa o id da
+// linha): quando o cronograma gravado tem as mesmas linhas, na mesma ordem e com os mesmos valores, só a data de cada
+// linha muda, no próprio registro. Linhas com pagamento (parcial ou total) nunca mudam: ficam em "blocked" se a data
+// delas não bate com o contrato. Se a forma do cronograma mudou (quantidade ou valores), as linhas só podem ser
+// substituídas quando nenhuma tem pagamento ("replace"); com pagamento nada é feito ("manual").
+export type ScheduleSyncPlan =
+  | { kind: "none" }
+  | { kind: "dates"; updates: { id: string; from: string; to: string }[]; blocked: { id: string; dueDate: string; expected: string }[] }
+  | { kind: "replace"; items: ScheduleItemValues[] }
+  | { kind: "manual"; reason: string };
+export function scheduleSyncPlan(values: Parameters<typeof contractScheduleItems>[0], items: { id: string; number: number; dueDate: string; yieldCents: number; principalCents: number }[], paidItemIds: Set<string>): ScheduleSyncPlan {
+  const expected = contractScheduleItems(values);
+  if (!expected || items.length === 0 || !contractScheduleMismatch(values, items)) return { kind: "none" };
+  const current = [...items].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.number - b.number);
+  const wanted = [...expected].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const sameShape = current.length === wanted.length && current.every((item, index) => item.yieldCents === wanted[index].yieldCents && item.principalCents === wanted[index].principalCents);
+  if (sameShape) {
+    const updates: { id: string; from: string; to: string }[] = [], blocked: { id: string; dueDate: string; expected: string }[] = [];
+    current.forEach((item, index) => {
+      const to = wanted[index].dueDate;
+      if (item.dueDate === to) return;
+      if (paidItemIds.has(item.id)) blocked.push({ id: item.id, dueDate: item.dueDate, expected: to });
+      else updates.push({ id: item.id, from: item.dueDate, to });
+    });
+    return updates.length || blocked.length ? { kind: "dates", updates, blocked } : { kind: "none" };
+  }
+  if (current.some((item) => paidItemIds.has(item.id))) return { kind: "manual", reason: "A quantidade ou os valores do cronograma mudaram e há pagamentos registrados: as linhas não foram alteradas." };
+  return { kind: "replace", items: expected };
+}
+
 export function contractScheduleMismatchText(mismatch: NonNullable<ReturnType<typeof contractScheduleMismatch>>) {
   const first = mismatch.currentFirst !== mismatch.expectedFirst ? `o 1º pagamento gravado é ${formatDate(mismatch.currentFirst)}, mas pelo contrato é ${formatDate(mismatch.expectedFirst)}` : null;
   const last = mismatch.currentLast !== mismatch.expectedLast ? `o último gravado é ${formatDate(mismatch.currentLast)}, pelo contrato ${formatDate(mismatch.expectedLast)}` : null;
