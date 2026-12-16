@@ -504,6 +504,33 @@ export function contractScheduleItems(values: {
   return items;
 }
 
+// Campos do contrato que definem o cronograma montado a partir dele (datas, quantidade, valores e resgate). Mudar
+// qualquer um deles numa edição faz o cronograma (sem pagamentos registrados) ser refeito pelo contrato novo.
+export const SCHEDULE_TERM_FIELDS = ["startDate", "dueDay", "paymentFrequency", "installmentCount", "termCount", "termUnit", "maturityDate", "yieldPaymentCents", "amountCents", "redemptionRule", "redemptionDays"] as const;
+export function scheduleTermsChanged(before: Pick<InvestmentValues, (typeof SCHEDULE_TERM_FIELDS)[number]>, after: Pick<InvestmentValues, (typeof SCHEDULE_TERM_FIELDS)[number]>) {
+  return SCHEDULE_TERM_FIELDS.some((key) => (before[key] ?? null) !== (after[key] ?? null));
+}
+
+// Cronograma gravado comparado com o que o contrato define (a data de início é a do primeiro pagamento; as seguintes
+// seguem a periodicidade no dia combinado). Só as datas e os valores são comparados. Devolve null quando batem ou quando
+// o contrato não diz o bastante para montar um cronograma (aí não há com o que comparar).
+export function contractScheduleMismatch(values: Parameters<typeof contractScheduleItems>[0], items: { dueDate: string; yieldCents: number; principalCents: number }[]) {
+  const expected = contractScheduleItems(values);
+  if (!expected || items.length === 0) return null;
+  const key = (item: { dueDate: string; yieldCents: number; principalCents: number }) => `${item.dueDate}:${item.yieldCents}:${item.principalCents}`;
+  const current = [...items].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const wanted = [...expected].sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  if (current.length === wanted.length && current.every((item, index) => key(item) === key(wanted[index]))) return null;
+  return { expected: wanted, currentFirst: current[0].dueDate, expectedFirst: wanted[0].dueDate, currentLast: current[current.length - 1].dueDate, expectedLast: wanted[wanted.length - 1].dueDate, currentCount: current.length, expectedCount: wanted.length };
+}
+export function contractScheduleMismatchText(mismatch: NonNullable<ReturnType<typeof contractScheduleMismatch>>) {
+  const first = mismatch.currentFirst !== mismatch.expectedFirst ? `o 1º pagamento gravado é ${formatDate(mismatch.currentFirst)}, mas pelo contrato é ${formatDate(mismatch.expectedFirst)}` : null;
+  const last = mismatch.currentLast !== mismatch.expectedLast ? `o último gravado é ${formatDate(mismatch.currentLast)}, pelo contrato ${formatDate(mismatch.expectedLast)}` : null;
+  const count = mismatch.currentCount !== mismatch.expectedCount ? `${mismatch.currentCount} pagamentos gravados, ${mismatch.expectedCount} pelo contrato` : null;
+  const parts = [first, last, count].filter(Boolean);
+  return `O cronograma gravado não segue o contrato${parts.length ? `: ${parts.join("; ")}` : " (datas ou valores diferentes)"}.`;
+}
+
 // Datas das linhas comparadas com o contrato: antes do início é recusado na gravação; depois do vencimento do contrato
 // é apenas apontado (pode ser combinado assim), nunca corrigido.
 export function scheduleDateProblem(dueDate: string, investment: { startDate: string }) {

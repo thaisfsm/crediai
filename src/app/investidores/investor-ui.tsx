@@ -708,7 +708,7 @@ export function InvestmentDetailView({ data }: { data: InvestmentDetail }) {
 
       <ContractSection data={data} hasSignedContract={hasContract} onDone={refresh} />
 
-      <PositionSection data={data} />
+      <PositionSection data={data} onDone={refresh} />
 
       {/* O bloco de cronograma manual saiu da tela (o cronograma é montado pelos dados do contrato); só abre com ?cronograma=manual. */}
       {manualSchedule && <ScheduleSection data={data} onDone={refresh} />}
