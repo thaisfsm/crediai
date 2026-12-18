@@ -16,6 +16,8 @@ import { EmptyPanel, Feedback, PageHeading, useFormAction } from "../portfolio-p
 import { Icon, type IconName } from "../ui-icon";
 import { confirmOperationPixAction } from "../actions";
 import { registerInvestmentPaymentAction } from "./actions";
+import { loadObligationPayoutAction } from "./read-actions";
+import type { PayoutDestination } from "@/lib/investors/payout";
 import { PayablesKpis } from "./payables-kpis";
 
 const statusTone: Record<ObligationStatus, string> = { PREVISTA: "status-active", PARCIAL: "status-due", PAGA: "status-paid", VENCIDA: "status-late" };
@@ -63,6 +65,7 @@ export function ObligationPaymentDialog({ obligation, today, cycleStartedOn, ava
           <div><h2>{obligation.investorName} — {obligation.contractLabel}</h2><p>Parcela {obligation.number} vence {formatDate(obligation.dueDate)} · <ObligationStatusChip status={obligation.status} /></p></div>
           <button type="button" className="more-button" aria-label="Fechar" onClick={onClose}><Icon name="close" size={18} /></button>
         </div>
+        <PayoutPanel scheduleItemId={obligation.scheduleItemId} investorHref={`/investidores/${obligation.investorId}`} />
         <ObligationDetail obligation={obligation} />
         {blocked && !historical && (
           <p className="capital-note">{blocked} <Link prefetch={false} className="text-link inline-link" href={contractHref}>{blocked === LEGACY_EVIDENCE_ERROR ? "Indicar a entrada ou o aporte no contrato" : "Registrar a entrada no capital"}</Link></p>
@@ -101,6 +104,63 @@ export function ObligationPaymentDialog({ obligation, today, cycleStartedOn, ava
         <Feedback feedback={feedback} />
       </section>
     </div>
+  );
+}
+
+// Para onde pagar: chave Pix (tipo + chave, com Copiar) e dados bancários do investidor, lidos ao abrir a janela.
+// Sem chave nem conta cadastrada, aviso claro com o caminho para cadastrar na ficha do investidor.
+function CopyButton({ value, label }: { value: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button type="button" className="outline-button payout-copy" aria-label={label} onClick={() => { void navigator.clipboard?.writeText(value).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 2000); }); }}>
+      <Icon name={copied ? "check" : "copy"} size={14} /> {copied ? "Copiado" : "Copiar"}
+    </button>
+  );
+}
+
+function PayoutPanel({ scheduleItemId, investorHref }: { scheduleItemId: string; investorHref: string }) {
+  const [state, setState] = useState<{ status: "loading" } | { status: "error"; error: string } | { status: "ok"; destinations: PayoutDestination[] }>({ status: "loading" });
+  useEffect(() => {
+    let alive = true;
+    loadObligationPayoutAction(scheduleItemId)
+      .then((result) => { if (alive) setState(result.ok ? { status: "ok", destinations: result.destinations } : { status: "error", error: result.error }); })
+      .catch(() => { if (alive) setState({ status: "error", error: "Não foi possível carregar a chave Pix agora. Feche e abra a janela de novo." }); });
+    return () => { alive = false; };
+  }, [scheduleItemId]);
+  if (state.status === "loading") return <section className="payout-panel" aria-label="Dados para pagamento"><p className="capital-note">Carregando chave Pix e dados bancários…</p></section>;
+  if (state.status === "error") return <section className="payout-panel payout-panel-warning" role="alert" aria-label="Dados para pagamento"><p>{state.error}</p></section>;
+  if (state.destinations.length === 0) {
+    return (
+      <section className="payout-panel payout-panel-warning" role="alert" aria-label="Dados para pagamento">
+        <p><strong>Este investidor não tem chave Pix nem conta bancária cadastrada.</strong> Cadastre antes de pagar: <Link prefetch={false} className="text-link inline-link" href={investorHref}>abrir a ficha do investidor</Link>.</p>
+      </section>
+    );
+  }
+  const [main, ...others] = state.destinations;
+  const block = (destination: PayoutDestination, primary: boolean) => (
+    <div key={destination.key} className={primary ? "payout-destination payout-destination-main" : "payout-destination"}>
+      <div className="payout-heading"><span>{destination.label}</span>{destination.holderName && <small>{destination.holderName}{destination.holderDocument ? ` · ${destination.holderDocument}` : ""}</small>}</div>
+      {destination.pixKey ? (
+        <div className="payout-pix">
+          <div><span className="payout-pix-type">Chave Pix · {destination.pixKeyTypeLabel ?? destination.pixKeyType}</span><strong className="payout-pix-key">{destination.pixKeyDisplay ?? destination.pixKey}</strong></div>
+          <CopyButton value={destination.pixKey} label={`Copiar chave Pix ${destination.pixKeyDisplay ?? destination.pixKey}`} />
+        </div>
+      ) : <p className="payout-no-pix">Sem chave Pix nesta conta.</p>}
+      {(destination.bank || destination.account) && (
+        <dl className="payout-bank">
+          {destination.bank && <div><dt>Banco</dt><dd>{destination.bank}</dd></div>}
+          {destination.branch && <div><dt>Agência</dt><dd>{destination.branch}</dd></div>}
+          {destination.account && <div><dt>Conta</dt><dd>{destination.account}{destination.accountType ? ` · ${destination.accountType}` : ""}</dd></div>}
+        </dl>
+      )}
+    </div>
+  );
+  return (
+    <section className="payout-panel" aria-label="Dados para pagamento">
+      {!main.pixKey && <p className="payout-warning-line" role="alert">Sem chave Pix cadastrada para este investidor: pague pelos dados bancários abaixo ou <Link prefetch={false} className="text-link inline-link" href={investorHref}>cadastre a chave na ficha</Link>.</p>}
+      {block(main, true)}
+      {others.length > 0 && <details className="payout-others"><summary>Outras contas do investidor ({others.length})</summary>{others.map((destination) => block(destination, false))}</details>}
+    </section>
   );
 }
 
