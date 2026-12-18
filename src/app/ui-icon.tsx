@@ -4,7 +4,7 @@ export type IconName =
   | "grid" | "users" | "wallet" | "receipt" | "calendar" | "chart"
   | "settings" | "help" | "chevron" | "bell" | "search" | "plus"
   | "arrow" | "more" | "clock" | "sparkles" | "shield" | "check"
-  | "alert" | "filter" | "close" | "trend" | "dollar" | "briefcase" | "file" | "sun" | "moon";
+  | "alert" | "filter" | "close" | "trend" | "dollar" | "briefcase" | "file" | "sun" | "moon" | "copy";
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const shapes: Record<IconName, ReactNode> = {
@@ -28,6 +28,7 @@ export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
     sparkles: <><path d="m12 3 1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5L12 3Z" /><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16ZM5 2l.6 1.8L7.5 4.5l-1.9.7L5 7l-.6-1.8-1.9-.7 1.9-.7L5 2Z" /></>,
     shield: <><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z" /><path d="m9 12 2 2 4-4" /></>,
     check: <path d="m5 12 4 4L19 6" />,
+    copy: <><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1" /></>,
     alert: <><path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4M12 17h.01" /></>,
     filter: <><path d="M4 7h16M7 12h10m-7 5h4" /><circle cx="8" cy="7" r="2" fill="currentColor" stroke="none" /><circle cx="15" cy="12" r="2" fill="currentColor" stroke="none" /></>,
     close: <path d="m18 6-12 12M6 6l12 12" />,

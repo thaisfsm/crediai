@@ -1455,3 +1455,24 @@ button { color:inherit; }
 .link-button { background:none; border:0; padding:0; color:inherit; font:inherit; cursor:pointer; text-align:left; text-decoration:underline dotted; text-underline-offset:3px; }
 .muted-row { opacity:.6; }
 .payout-composition { display:grid; gap:8px; padding:6px 0; }
+
+/* Contas a pagar > Registrar pagamento: chave Pix e dados bancários do investidor (para onde pagar). */
+.payout-panel { margin:14px 0 0; padding:12px 14px; border:1px solid rgba(73,218,214,.35); border-radius:10px; background:rgba(39,160,157,.08); }
+.payout-panel p { margin:0; color:#dff4f6; font-size:12px; }
+.payout-panel-warning { border-color:rgba(236,170,58,.55); background:rgba(236,170,58,.1); }
+.payout-warning-line { margin:0 0 10px !important; padding:8px 10px; border-radius:8px; background:rgba(236,170,58,.12); color:#f3d08f !important; }
+.payout-destination + .payout-destination { margin-top:12px; padding-top:12px; border-top:1px solid rgba(112,145,170,.18); }
+.payout-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; color:#8298a8; font-size:10px; text-transform:uppercase; letter-spacing:.04em; }
+.payout-heading small { text-transform:none; letter-spacing:0; color:#b6c8d4; font-size:12px; }
+.payout-pix { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:6px; }
+.payout-pix > div { display:flex; flex-direction:column; min-width:0; }
+.payout-pix-type { color:#8298a8; font-size:11px; }
+.payout-pix-key { color:#ffffff; font-size:18px; font-weight:700; word-break:break-all; font-variant-numeric:tabular-nums; }
+.payout-copy { flex:none; display:inline-flex; align-items:center; gap:6px; }
+.payout-no-pix { margin-top:6px !important; color:#f3d08f !important; }
+.payout-bank { display:flex; flex-wrap:wrap; gap:6px 18px; margin:8px 0 0; }
+.payout-bank dt { color:#8298a8; font-size:10px; }
+.payout-bank dd { margin:2px 0 0; color:#dff4f6; font-size:13px; font-weight:600; }
+.payout-others { margin-top:10px; }
+.payout-others summary { cursor:pointer; color:#8fd9dd; font-size:12px; }
+.payout-others .payout-destination { margin-top:10px; padding-top:10px; border-top:1px solid rgba(112,145,170,.18); }
