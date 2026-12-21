@@ -136,6 +136,14 @@ test("G1. dono cadastra o gerente, vincula clientes (comissão livre por cliente
   await owner.waitForTimeout(300);
   assert.equal(await region.getByLabel("Comissão deste fechamento (R$)").inputValue(), "10,00", "sem a Carla a sugestão cai para 10,00");
   await region.getByLabel(new RegExp("^Incluir Carla Indicada #OP-\\w+ no pagamento$")).check();
+  // Desmarcar todos / Selecionar todos: só mexe nas caixas da conferência (nada é gravado).
+  await region.getByRole("button", { name: "Desmarcar todos" }).click();
+  assert.equal(await region.locator(".payout-review input[type=checkbox]:checked").count(), 0, "Desmarcar todos tira todas as marcas");
+  assert.equal(await region.getByRole("button", { name: "Desmarcar todos" }).isDisabled(), true);
+  await region.getByRole("button", { name: "Selecionar todos" }).click();
+  assert.equal(await region.locator(".payout-review input[type=checkbox]:not(:checked)").count(), 0, "Selecionar todos marca todas");
+  assert.equal(await region.getByRole("button", { name: "Selecionar todos" }).isDisabled(), true);
+  assert.equal(await region.getByLabel("Comissão deste fechamento (R$)").inputValue(), "30,00", "com todos marcados a sugestão volta a 30,00");
   await region.getByLabel("Comissão deste fechamento (R$)").fill("10,00");
   await region.getByRole("button", { name: "Registrar pagamento da comissão" }).click();
   await poll(`select coalesce(sum(amount_cents),0) from account_manager_payout where tenant_id='ten_roberio'`, 1000);

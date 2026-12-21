@@ -389,6 +389,12 @@ function PayoutForm({ manager }: { manager: Manager }) {
       <input type="hidden" name="includedOperationIds" value={included.map((contract) => contract.operationId).join(",")} />
       <div className="field-wide payout-review">
         <h3>Conferir antes de pagar</h3>
+        {payable.length > 0 && (
+          <div className="central-form-actions">
+            <button type="button" className="outline-button" onClick={() => setExcluded(new Set())} disabled={excluded.size === 0}>Selecionar todos</button>
+            <button type="button" className="outline-button" onClick={() => setExcluded(new Set(payable.map((contract) => contract.operationId)))} disabled={included.length === 0}>Desmarcar todos</button>
+          </div>
+        )}
         {payable.length === 0 ? <p>{manager.clients.length === 0 ? "Nenhum cliente indicado ainda." : "Nenhum contrato com comissão pendente."}</p> : (
           <table className="data-table fit-table">
             <thead><tr><th>Incluir</th><th>Cliente / contrato</th><th>Valor emprestado</th><th>Juros recebidos</th><th>% comissão</th><th>Comissão gerada</th><th>Já paga (CPG)</th><th>Pendente</th></tr></thead>
