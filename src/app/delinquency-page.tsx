@@ -19,7 +19,7 @@ export function DelinquencyPage({ portfolio, onOpenClient }: { portfolio: Tenant
   const operations = selected ? selected.operations : overview.operations;
   return (
     <div className="workspace-page">
-      <PageHeading eyebrow="CREDIAI · DASHBOARD" title="Gestão de inadimplência" description="Operações em atraso por faixa de dias, contados do vencimento em aberto mais antigo (o mesmo atraso das Cobranças). De 91 dias em diante a operação entra em PDD e é tratada como prejuízo." />
+      <PageHeading eyebrow="CREDIAI · DASHBOARD" title="Gestão de inadimplência" description="Operações em atraso por faixa de dias, contados do vencimento em aberto mais antigo (o mesmo atraso das Cobranças). De 91 dias em diante a operação entra em PDD e é tratada como prejuízo. Contratos transferidos para Inadimplentes ficam na tela deles e não contam aqui." />
       <section className="panel form-panel" aria-label="Resumo da inadimplência">
         <div className="panel-header"><div><h2>Inadimplência da carteira</h2><p>{plural(overview.operationCount, "operação", "operações")} em atraso · {plural(overview.clientCount, "cliente", "clientes")}</p></div></div>
         <dl className="payment-summary">

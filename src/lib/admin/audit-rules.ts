@@ -31,6 +31,8 @@ export const AUDIT_ACTIONS = {
   INVESTMENT_CONTRACT_SENT: "Contrato marcado como enviado para assinatura",
   INVESTMENT_SCHEDULE_UPDATED: "Cronograma de pagamentos ao investidor alterado",
   OPERATION_UPDATED: "Operação corrigida (sem pagamentos)",
+  OPERATION_MARKED_DELINQUENT: "Contrato transferido para Inadimplentes",
+  OPERATION_RETURNED_TO_PORTFOLIO: "Contrato voltou de Inadimplentes para a carteira",
   OPERATION_SETTLED_EARLY: "Empréstimo liquidado antecipadamente",
   PAYMENT_CONVERTED_TO_INTEREST: "Recebimento convertido para juros",
   OPERATION_INSTALLMENT_DEFERRED: "Parcela renegociada para o final do contrato",

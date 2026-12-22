@@ -20,7 +20,7 @@ import { receivablesOverview } from "@/lib/finance/receivables";
 import type { PayablesOverview } from "@/lib/investors/payables";
 import type { ManagerPanel } from "@/lib/managers/queries";
 import { ManagerCommissionPage } from "./gerente/commission-page";
-import { ApprovalsOverview, ApprovalsPage, CapitalPage, CreditPolicyPage, CreditPipelinePage, ChargesPage, ClientsPage, OperationsPage, PaymentsPage, PaymentsTodayPage, ReportsPage, SettingsPage, WalletSetup, type ChargesView, type OperationsFocus } from "./portfolio-pages";
+import { ApprovalsOverview, ApprovalsPage, CapitalPage, CreditPolicyPage, CreditPipelinePage, ChargesPage, ClientsPage, DelinquentsPage, OperationsPage, PaymentsPage, PaymentsTodayPage, ReportsPage, SettingsPage, WalletSetup, type ChargesView, type OperationsFocus } from "./portfolio-pages";
 
 const chargeFilters: ChargeFilter[] = ["Hoje", "Amanhã", "Próximas", "Em atraso", "Histórico"];
 const chargeHeadings: Record<ChargeFilter, { heading: string; description: string; totalLabel: string; empty: string }> = {
@@ -200,7 +200,9 @@ export default function Dashboard({ userId, userName, portfolio, payables, isSup
   // Cliente abre a página dele em Clientes; operação abre a tela de Operações.
   const openResult = (result: SearchResult) => {
     closeSearch();
-    if (result.kind === "client") navigate("Clientes", { clientId: result.id }); else navigate("Operações");
+    if (result.kind === "client") navigate("Clientes", { clientId: result.id });
+    // Contrato em Inadimplentes não aparece nas Ativas: abre a tela dele (o gerente não tem essa tela).
+    else navigate(!readOnly && portfolio.operations.find((operation) => operation.id === result.id)?.delinquent ? "Inadimplentes" : "Operações");
   };
 
   return (
@@ -345,6 +347,8 @@ export default function Dashboard({ userId, userName, portfolio, payables, isSup
             <CapitalPage portfolio={portfolio} onChanged={refresh} />
           ) : active === "Clientes" ? (
             <ClientsPage key={visit} initialClientId={openClientId} portfolio={portfolio} onChanged={refresh} onNewOperation={() => navigate("Operações")} readOnly={readOnly} />
+          ) : active === "Inadimplentes" ? (
+            <DelinquentsPage portfolio={portfolio} onChanged={refresh} />
           ) : active === "Operações" ? (
             <OperationsPage portfolio={portfolio} onChanged={refresh} onNewClient={() => navigate("Clientes")} focus={operationsFocus} onClearFocus={() => setOperationsFocus(null)} readOnly={readOnly} />
           ) : active === "Aprovações" ? (

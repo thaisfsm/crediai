@@ -1,5 +1,5 @@
 import { addDays } from "./format";
-import type { OperationView } from "./portfolio";
+import { inActivePortfolio, type OperationView } from "./portfolio";
 
 // Contas a receber da carteira (Dashboard): quanto está em atraso, quanto vence hoje, quanto vence nos próximos 7 dias,
 // quanto já entrou hoje e o total em aberto. Só lê as operações já calculadas (mesmo extrato da tela Cobranças); não grava
@@ -20,7 +20,7 @@ export const RECEIVABLES_LIST_SIZE = 5;
 
 // Valores em aberto de uma operação, cada um com a sua data de vencimento.
 function openAmounts(operation: OperationView): { dueDate: string; amountCents: number; label: string }[] {
-  if (operation.status !== "OPEN") return [];
+  if (!inActivePortfolio(operation)) return [];
   if (operation.installments.length > 0) {
     return operation.installments
       .filter((item) => item.remainingCents > 0 && (item.state === "OPEN" || item.state === "PARTIAL"))
@@ -63,7 +63,7 @@ export function receivablesOverview(operations: OperationView[], today: string, 
     dueTodayCents: sum(dueToday), dueTodayCount: dueToday.length,
     upcomingCents, upcomingCount,
     receivedTodayCents, receivedTodayCount,
-    totalCents: receivableCents, openCount: operations.filter((operation) => operation.status === "OPEN").length,
+    totalCents: receivableCents, openCount: operations.filter(inActivePortfolio).length,
     overdueList: overdue.slice(0, RECEIVABLES_LIST_SIZE), todayList: dueToday.slice(0, RECEIVABLES_LIST_SIZE),
   };
 }

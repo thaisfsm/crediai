@@ -18,6 +18,8 @@ export type OperationRecord = {
   // Liquidação antecipada: pagamento final negociado, saldo que a operação tinha antes dele e desconto (juros não cobrados).
   settlementPaymentId?: string | null; settlementBalanceCents?: number | null; settlementDiscountCents?: number | null;
   paymentOrder?: "INTEREST_FIRST" | "PRINCIPAL_FIRST";
+  // Data em que o contrato foi transferido para Inadimplentes (null = na carteira).
+  delinquentOn?: string | null;
   // Para operação excluída (CANCELED): quando foi excluída. Só ela usa este campo.
   updatedAt?: string;
   // Ciclo da carteira em que a operação foi feita (só preenchido no relatório com todos os ciclos).
@@ -96,6 +98,8 @@ export type OperationView = Omit<OperationRecord, "renewals" | "deferrals"> & {
   amountDueCents: number; ledgerTerms: LedgerTerms;
   code: string; paidCents: number; interestPaidCents: number; principalPaidCents: number; penaltyReceivedCents: number; interestRemainingCents: number; principalRemainingCents: number;
   balanceCents: number; state: OperationState; daysUntilDue: number; payments: AllocatedPayment[];
+  // Em aberto e transferida para Inadimplentes: o cliente continua devendo, mas ela fica fora dos totais e das cobranças da carteira.
+  delinquent: boolean;
   // Tempo da operação: do empréstimo até hoje (ou até a quitação) e em quantos meses diferentes houve pagamento.
   elapsedUntil: string; paymentMonths: number;
   // Rastreio da renegociação: códigos das operações que originaram este contrato e o código do contrato novo que substituiu esta.
@@ -108,6 +112,9 @@ export type OperationView = Omit<OperationRecord, "renewals" | "deferrals"> & {
 // conta o que passa do principal levado delas (normalmente zero). Assim emprestado − recuperado = principal em aberto.
 export const newPrincipalCents = (operation: Pick<OperationView, "principalCents" | "renegotiatedFrom">) =>
   operation.principalCents - (operation.renegotiatedFrom ?? []).reduce((total, from) => total + from.principalCents, 0);
+
+// Operação que conta na carteira: em aberto e não transferida para Inadimplentes.
+export const inActivePortfolio = (operation: Pick<OperationView, "status" | "delinquent">) => operation.status === "OPEN" && !operation.delinquent;
 
 export function summarizeOperations(operations: OperationView[]) {
   const sum = (pick: (operation: OperationView) => number) => operations.reduce((total, operation) => total + pick(operation), 0);
@@ -128,6 +135,10 @@ export function summarizeOperations(operations: OperationView[]) {
     principalRemainingCents: sum((operation) => operation.principalRemainingCents),
     interestRemainingCents: sum((operation) => operation.interestRemainingCents),
     balanceCents: sum((operation) => operation.balanceCents),
+    // Parte dos valores em aberto acima que está em Inadimplentes.
+    delinquentCount: operations.filter((operation) => operation.delinquent).length,
+    delinquentPrincipalCents: sum((operation) => (operation.delinquent ? operation.principalRemainingCents : 0)),
+    delinquentInterestCents: sum((operation) => (operation.delinquent ? operation.interestRemainingCents : 0)),
     paymentCount: sum((operation) => operation.payments.length),
     firstLoanDate: operations.reduce<string | null>((first, operation) => (first === null || operation.loanDate < first ? operation.loanDate : first), null),
   };
@@ -220,7 +231,7 @@ export function buildPortfolio({ initialCapitalCents, hasWallet, walletCreatedOn
     const state: OperationState = operation.status === "PAID" ? "PAID" : operation.status === "CANCELED" ? "CANCELED" : operation.status === "RENEGOTIATED" ? "RENEGOTIATED" : ledger.state === "PAID" ? "ACTIVE" : ledger.state;
     const daysUntilDue = open ? ledger.daysUntilDue : daysBetween(today, ledger.nextDueDate);
     return {
-      ...operation, code: operationCode(operation.id), state, daysUntilDue,
+      ...operation, code: operationCode(operation.id), state, daysUntilDue, delinquent: open && Boolean(operation.delinquentOn),
       interestCents: ledger.interestCents, totalCents: ledger.totalCents, originalInterestCents: operation.interestCents, originalTotalCents: operation.totalCents,
       renewals, renewalCount: ledger.renewalCount, periodNumber: ledger.periodNumber, modality, frequency, periods: ledger.periods,
       installments: ledger.schedule, installmentTotal: ledger.schedule.filter((item) => item.state !== "DEFERRED").length, deferrals: deferralRows, nextInstallment: ledger.nextItem, nextDueDate: ledger.nextDueDate,
@@ -245,7 +256,9 @@ export function buildPortfolio({ initialCapitalCents, hasWallet, walletCreatedOn
     view.renegotiatedIntoCode = view.renegotiatedIntoId ? operationCode(view.renegotiatedIntoId) : null;
   }
   const live = views.filter((operation) => operation.status !== "CANCELED");
-  const open = views.filter((operation) => operation.status === "OPEN");
+  // "open" é a carteira: as operações em Inadimplentes saem dos cards, das cobranças e dos vencimentos (o capital não muda).
+  const open = views.filter(inActivePortfolio);
+  const delinquent = views.filter((operation) => operation.delinquent);
   // Cobranças: operações em aberto com obrigação pendente, na ordem de cobrança. Uma operação em aberto sem saldo não
   // entra em Hoje/Amanhã/Próximas/Em atraso nem nos contadores; em "Em aberto" fica no fim (chargeOrder).
   const byDue = open.filter((operation) => operation.nextOpenDueDate !== null).sort(compareCharges);
@@ -285,8 +298,14 @@ export function buildPortfolio({ initialCapitalCents, hasWallet, walletCreatedOn
     receivedInterestCents: sum(views.map((operation) => operation.interestPaidCents)),
     receivedPrincipalCents: sum(views.map((operation) => operation.principalPaidCents)),
     receivedCents,
+    delinquent: {
+      count: delinquent.length, clientCount: new Set(delinquent.map((operation) => operation.clientId)).size,
+      principalCents: sum(delinquent.map((operation) => operation.principalRemainingCents)),
+      interestCents: sum(delinquent.map((operation) => operation.interestRemainingCents)),
+      balanceCents: sum(delinquent.map((operation) => operation.balanceCents)),
+    },
     counts: {
-      total: live.length,
+      total: live.length - delinquent.length,
       active: open.length,
       paid: views.filter((operation) => operation.status === "PAID").length,
       dueToday: byDue.filter((operation) => operation.daysUntilDue === 0).length,
@@ -326,6 +345,7 @@ export function buildPortfolio({ initialCapitalCents, hasWallet, walletCreatedOn
     if (operation.loanDate > day) return 0;
     if (operation.status === "PAID" && operation.settledAt && operation.settledAt <= day) return 0;
     if (operation.status === "RENEGOTIATED" && operation.renegotiatedOn && operation.renegotiatedOn <= day) return 0;
+    if (operation.delinquentOn && operation.delinquentOn <= day) return 0;
     const paid = sum(payments.filter((payment) => payment.operationId === operation.id && payment.paidAt <= day).map((payment) => payment.amountCents));
     // Os juros de um período renovado só passam a ser devidos a partir da renovação (pagamento ou vencimento).
     const renewed = sum(operation.periods.filter((period) => period.number > 1 && (period.openedOn ?? today) <= day).map((period) => period.interestCents));

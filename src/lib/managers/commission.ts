@@ -5,7 +5,7 @@ import type { OperationView } from "@/lib/finance/portfolio";
 
 export const commissionOf = (baseCents: number, bps: number) => Math.round((baseCents * bps) / 10000);
 
-type OperationLike = Pick<OperationView, "id" | "clientId" | "status" | "state" | "interestPaidCents" | "interestRemainingCents" | "principalRemainingCents" | "balanceCents" | "daysUntilDue">;
+type OperationLike = Pick<OperationView, "id" | "clientId" | "status" | "state" | "interestPaidCents" | "interestRemainingCents" | "principalRemainingCents" | "balanceCents" | "daysUntilDue"> & { delinquent?: boolean };
 
 export type ClientSituation = "OVERDUE" | "ON_TIME" | "PAID" | "NO_OPERATIONS";
 
@@ -27,7 +27,7 @@ export function managerCommission(clients: { bps: number; operations: OperationL
   for (const client of clients) {
     const live = client.operations.filter((operation) => operation.status !== "CANCELED");
     const received = live.reduce((total, operation) => total + operation.interestPaidCents, 0);
-    const expected = live.filter((operation) => operation.status === "OPEN").reduce((total, operation) => total + operation.interestRemainingCents, 0);
+    const expected = live.filter((operation) => operation.status === "OPEN" && !operation.delinquent).reduce((total, operation) => total + operation.interestRemainingCents, 0);
     interestReceivedCents += received; interestExpectedCents += expected;
     earnedCents += commissionOf(received, client.bps); expectedCents += commissionOf(expected, client.bps);
   }

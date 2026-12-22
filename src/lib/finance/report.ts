@@ -3,9 +3,9 @@
 // Período (D-E2): juros e principal recebidos contam pela DATA DO PAGAMENTO; principal emprestado conta pela DATA DO
 // EMPRÉSTIMO; saldo em aberto e juros previstos são sempre os de hoje. Ciclo atual por padrão; "Todos os ciclos" inclui os ciclos encerrados (D-E1).
 import { addDays } from "./format";
-import { newPrincipalCents, type OperationView } from "./portfolio";
+import { inActivePortfolio, newPrincipalCents, type OperationView } from "./portfolio";
 
-export const REPORT_STATUSES = { ALL: "Todas", OPEN: "Em aberto", OVERDUE: "Em atraso", PAID: "Quitadas" } as const;
+export const REPORT_STATUSES = { ALL: "Todas", OPEN: "Em aberto", OVERDUE: "Em atraso", DELINQUENT: "Inadimplentes", PAID: "Quitadas" } as const;
 export type ReportStatus = keyof typeof REPORT_STATUSES;
 export const REPORT_PERIODS = { CYCLE: "Todo o período", THIS_MONTH: "Este mês", LAST_MONTH: "Mês passado", LAST_30: "Últimos 30 dias", CUSTOM: "Personalizado" } as const;
 export type ReportPeriod = keyof typeof REPORT_PERIODS;
@@ -27,7 +27,7 @@ export function periodRange(filters: Pick<ReportFilters, "period" | "from" | "to
 }
 
 const matchesStatus = (operation: OperationView, status: ReportStatus) =>
-  status === "ALL" || (status === "PAID" ? operation.status === "PAID" : status === "OVERDUE" ? operation.status === "OPEN" && operation.state === "OVERDUE" : operation.status === "OPEN");
+  status === "ALL" || (status === "PAID" ? operation.status === "PAID" : status === "DELINQUENT" ? operation.delinquent : status === "OVERDUE" ? inActivePortfolio(operation) && operation.state === "OVERDUE" : inActivePortfolio(operation));
 
 export type ReportRow = {
   // penaltyReceivedCents: multas recebidas no período (receita de multa, à parte de receivedCents, juros e principal).
