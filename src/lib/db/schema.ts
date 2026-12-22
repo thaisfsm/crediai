@@ -984,6 +984,49 @@ export const capitalMovements = pgTable("capital_movement", {
   ...tenantPolicies("capital_movement", table.tenantId),
 ]).enableRLS();
 
+// Fluxo de caixa por banco (migração 0065): contas bancárias do tenant e o extrato lançado à mão, para o saldo do sistema bater com o do
+// banco. Controle à parte: não entra no capital disponível nem nos totais da carteira. O saldo é sempre calculado (inicial + entradas − saídas).
+export const bankAccounts = pgTable("bank_account", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  // Saldo no começo do dia openingDate; pode ser negativo (cheque especial).
+  openingBalanceCents: bigint("opening_balance_cents", { mode: "number" }).notNull(),
+  openingDate: date("opening_date", { mode: "string" }).notNull(),
+  createdByUserId: text("created_by_user_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("bank_account_tenant_id_id_unique").on(table.tenantId, table.id),
+  uniqueIndex("bank_account_tenant_name_unique").on(table.tenantId, sql`lower(${table.name})`),
+  check("bank_account_name_not_blank", sql`length(trim(${table.name})) > 0`),
+  ...tenantPolicies("bank_account", table.tenantId, { tenantDelete: true }),
+]).enableRLS();
+
+export const bankEntries = pgTable("bank_entry", {
+  id: text("id").primaryKey(),
+  tenantId: text("tenant_id").notNull().references(() => tenants.id, { onDelete: "cascade" }),
+  bankAccountId: text("bank_account_id").notNull(),
+  direction: text("direction").$type<"IN" | "OUT">().notNull(),
+  amountCents: bigint("amount_cents", { mode: "number" }).notNull(),
+  occurredAt: date("occurred_at", { mode: "string" }).notNull(),
+  description: text("description").notNull(),
+  // Impede gravar o mesmo envio duas vezes (clique duplo, reenvio).
+  idempotencyKey: text("idempotency_key").notNull(),
+  createdByUserId: text("created_by_user_id"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("bank_entry_account_date_idx").on(table.tenantId, table.bankAccountId, table.occurredAt),
+  uniqueIndex("bank_entry_tenant_idempotency_unique").on(table.tenantId, table.idempotencyKey),
+  // A conta tem de ser do mesmo tenant; conta com lançamentos não é apagada.
+  foreignKey({ name: "bank_entry_account_same_tenant_fk", columns: [table.tenantId, table.bankAccountId], foreignColumns: [bankAccounts.tenantId, bankAccounts.id] }).onDelete("no action"),
+  check("bank_entry_direction_valid", sql`${table.direction} in ('IN', 'OUT')`),
+  check("bank_entry_amount_positive", sql`${table.amountCents} > 0`),
+  check("bank_entry_description_not_blank", sql`length(trim(${table.description})) > 0`),
+  ...tenantPolicies("bank_entry", table.tenantId, { tenantDelete: true }),
+]).enableRLS();
+
 // Investidor do tenant (pessoa física ou jurídica). Não há cadastro público: só usuários do tenant e o SUPER_ADMIN criam.
 export const investors = pgTable("investor", {
   id: text("id").primaryKey(),
@@ -1459,6 +1502,8 @@ export const adminAuditLogs = pgTable("admin_audit_log", {
   // Gerentes de contas e comissões pagas a eles (migração 0034), também só no próprio tenant.
   pgPolicy("admin_audit_log_insert_tenant_managers", { for: "insert", withCheck: sql`${roleSetting} = 'TENANT_USER' and ${table.tenantId} = ${tenantSetting} and ${table.entity} in ('account_manager', 'account_manager_payout', 'account_manager_adjustment')` }),
   pgPolicy("admin_audit_log_insert_tenant_investor_records", { for: "insert", withCheck: sql`${roleSetting} = 'TENANT_USER' and ${table.tenantId} = ${tenantSetting} and ${table.entity} in ('investor_bank_account', 'investor_document')` }),
+  // Fluxo de caixa por banco (migração 0065), também só no próprio tenant.
+  pgPolicy("admin_audit_log_insert_tenant_bank", { for: "insert", withCheck: sql`${roleSetting} = 'TENANT_USER' and ${table.tenantId} = ${tenantSetting} and ${table.entity} in ('bank_account', 'bank_entry')` }),
 ]).enableRLS();
 
-export const schema = { accountManagerAdjustments, accountManagerPayouts, accountManagers, accounts, adminAuditLogs, capitalMovements, clientDocuments, clients, creditPolicies, creditProposalDocuments, creditProposalReviews, creditProposals, proposalApplicantSessions, proposalApplicants, proposalLinks, investmentContractors, investmentContracts, investmentDocuments, investmentRevisions, investmentScheduleItems, investments, installmentDeferrals, investors, loanOperationRevisions, loanOperations, loanRenewals, operationRequests, paymentRevisions, payments, plans, sessions, subscriptionCharges, subscriptions, tenants, users, verifications, walletCycles, wallets };
+export const schema = { bankAccounts, bankEntries, accountManagerAdjustments, accountManagerPayouts, accountManagers, accounts, adminAuditLogs, capitalMovements, clientDocuments, clients, creditPolicies, creditProposalDocuments, creditProposalReviews, creditProposals, proposalApplicantSessions, proposalApplicants, proposalLinks, investmentContractors, investmentContracts, investmentDocuments, investmentRevisions, investmentScheduleItems, investments, installmentDeferrals, investors, loanOperationRevisions, loanOperations, loanRenewals, operationRequests, paymentRevisions, payments, plans, sessions, subscriptionCharges, subscriptions, tenants, users, verifications, walletCycles, wallets };
