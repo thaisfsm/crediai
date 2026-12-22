@@ -695,6 +695,9 @@ export const loanOperations = pgTable("loan_operation", {
   accountManagerId: text("account_manager_id"),
   // Comissão deste contrato em pontos-base sobre os juros recebidos (só junto com o gerente do contrato).
   accountManagerBps: integer("account_manager_bps"),
+  // Contrato transferido para Inadimplentes: data da transferência. Preenchida, a operação em aberto sai dos totais da carteira
+  // (principal emprestado, a receber, juros previstos e cobranças) e fica na tela Inadimplentes. Vazio = na carteira. Migração 0064.
+  delinquentOn: date("delinquent_on", { mode: "string" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [

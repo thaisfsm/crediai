@@ -2,13 +2,13 @@
 
 import { Fragment, useEffect, useRef, useState, useTransition, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { transferOperationAction } from "./gerentes/actions";
-import { manageProposalFillLinkAction, registerOfferAcceptanceAction, saveProposalOfferAction, saveProposalReviewAction, manageProposalLinkAction, createCreditProposalAction, moveCreditProposalAction, rejectCreditProposalAction, submitDraftProposalAction, saveCreditPolicyAction, completeMaxPrincipalReviewAction, confirmOperationPixAction, cancelOperationAction, deferInstallmentAction, loadAllCyclesReportAction, previewOperationEditAction, searchClientsAction, lookupRegisteredPersonAction, updateOperationAction, createClientAction, createOperationAction, approveOperationRequestAction, rejectOperationRequestAction, deleteClientAction, deleteClientDocumentAction, convertPaymentToInterestAction, editPaymentAction, registerContributionAction, registerPaymentAction, registerWithdrawalAction, settleOperationEarlyAction, resetWalletAction, reverseContributionAction, saveWalletAction, updateClientAction, uploadClientDocumentAction, type ActionResult, type OperationEditPreview } from "./actions";
+import { setOperationDelinquentAction, manageProposalFillLinkAction, registerOfferAcceptanceAction, saveProposalOfferAction, saveProposalReviewAction, manageProposalLinkAction, createCreditProposalAction, moveCreditProposalAction, rejectCreditProposalAction, submitDraftProposalAction, saveCreditPolicyAction, completeMaxPrincipalReviewAction, confirmOperationPixAction, cancelOperationAction, deferInstallmentAction, loadAllCyclesReportAction, previewOperationEditAction, searchClientsAction, lookupRegisteredPersonAction, updateOperationAction, createClientAction, createOperationAction, approveOperationRequestAction, rejectOperationRequestAction, deleteClientAction, deleteClientDocumentAction, convertPaymentToInterestAction, editPaymentAction, registerContributionAction, registerPaymentAction, registerWithdrawalAction, settleOperationEarlyAction, resetWalletAction, reverseContributionAction, saveWalletAction, updateClientAction, uploadClientDocumentAction, type ActionResult, type OperationEditPreview } from "./actions";
 import { BankNameInput } from "./bank-name-input";
 import { Icon, type IconName } from "./ui-icon";
 import { BANK_ACCOUNT_TYPES, PIX_KEY_TYPES, bankSummary, formatPixKey, type BankValues, type PixKeyType } from "@/lib/bank-account";
 import { filterGuarantorCandidates, type ClientSearchResult } from "@/lib/finance/client-search";
 import { addDays, centsToInput, cnpjProblem, cpfProblem, formatCnpj, maskCnpj, formatCpf, formatDate, formatElapsed, todayIso, formatMoney, formatPhone, formatRate, maskCpf, maskPhone, onlyDigits, parseMoneyToCents, parseLoanRateToBps, installmentAmountsSummary } from "@/lib/finance/format";
-import { capitalLedgerLabels, type ChargeFilter, type OperationsSummary, type OperationView } from "@/lib/finance/portfolio";
+import { capitalLedgerLabels, inActivePortfolio, type ChargeFilter, type OperationsSummary, type OperationView } from "@/lib/finance/portfolio";
 import { INVESTOR_CATEGORIES, isInvestorCategory } from "@/lib/investors/payables";
 import type { TenantPortfolio } from "@/lib/finance/queries";
 import { clientProfitHistory } from "@/lib/finance/client-profit";
@@ -113,9 +113,9 @@ const stateLabels: Record<OperationView["state"], { label: string; tone: string 
   RENEGOTIATED: { label: "Renegociada", tone: "status-muted" },
 };
 
-function StatusChip({ state, daysUntilDue }: { state: OperationView["state"]; daysUntilDue: number }) {
-  const { label, tone } = stateLabels[state];
-  const suffix = state === "OVERDUE" ? ` · ${-daysUntilDue} dia${daysUntilDue === -1 ? "" : "s"}` : "";
+function StatusChip({ state, daysUntilDue, delinquent = false }: { state: OperationView["state"]; daysUntilDue: number; delinquent?: boolean }) {
+  const { label, tone } = delinquent ? { label: "Inadimplente", tone: "status-late" } : stateLabels[state];
+  const suffix = state === "OVERDUE" && !delinquent ? ` · ${-daysUntilDue} dia${daysUntilDue === -1 ? "" : "s"}` : "";
   return <span className={`status-chip ${tone}`}><i />{label}{suffix}</span>;
 }
 
@@ -810,7 +810,7 @@ function ClientDetail({ client, portfolio, onBack, onChanged, readOnly = false }
           <div className="panel-header"><div><h2>Cada operação</h2><p>Situação de cada empréstimo, separadamente.</p></div></div>
           <div className="operation-stories">{operations.map((operation) => (
             <article key={operation.id} className="operation-story" aria-label={`Operação #${operation.code}`}>
-              <header><strong>#{operation.code}</strong><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></header>
+              <header><strong>#{operation.code}</strong><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></header>
               <ul>{operationPhrases(operation).map((phrase) => <li key={phrase}>{phrase}</li>)}</ul>
             </article>
           ))}</div>
@@ -829,7 +829,7 @@ function ClientDetail({ client, portfolio, onBack, onChanged, readOnly = false }
                 <td data-label="Recebido">{formatMoney(operation.paidCents)}<small>juros {formatMoney(operation.interestPaidCents)} · principal {formatMoney(operation.principalPaidCents)}</small><small>{plural(operation.payments.length, "pagamento", "pagamentos")}</small></td>
                 <td data-label="Saldo"><strong>{formatMoney(operation.balanceCents)}</strong></td>
                 <AmountToCollectCell operation={operation} />
-                <td data-label="Vencimento e situação">{formatDate(operation.nextDueDate)}{operation.nextInstallment && <small>Parcela {operation.nextInstallment.number}/{operation.installmentTotal}</small>}{operation.renewalCount > 0 && <small>{plural(operation.renewalCount, "renovação", "renovações")}</small>}<div className="fit-status"><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></div></td>
+                <td data-label="Vencimento e situação">{formatDate(operation.nextDueDate)}{operation.nextInstallment && <small>Parcela {operation.nextInstallment.number}/{operation.installmentTotal}</small>}{operation.renewalCount > 0 && <small>{plural(operation.renewalCount, "renovação", "renovações")}</small>}<div className="fit-status"><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></div></td>
                 <td className="actions-cell"><OperationDetailsButton operation={operation} today={portfolio.today} onChanged={onChanged} readOnly={readOnly} /></td>
               </tr>
             ))}</tbody>
@@ -1442,7 +1442,7 @@ function PaymentPanel({ operation, today, onClose, onChanged, readOnly = false }
     <div className="payment-overlay" role="presentation" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section className="panel form-panel payment-panel" role="dialog" aria-modal="true" aria-label={`Pagamentos de ${operation.clientName}`}>
         <div className="panel-header">
-          <div><h2>{operation.clientName} — #{operation.code}</h2><p>{modalityLabel(operation)} · Contrato {formatDate(operation.loanDate)} · {next ? `Parcela ${next.number}/${operation.installmentTotal} vence` : recurringOp && operation.pendingPeriods.length > 1 ? `Juros pendentes de ${operation.pendingPeriods.length} períodos, desde` : recurringOp && operation.periodNumber > 1 ? `${operation.periodNumber}º período vence` : "Vencimento"} {formatDate(operation.nextDueDate)} · <StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></p></div>
+          <div><h2>{operation.clientName} — #{operation.code}</h2><p>{modalityLabel(operation)} · Contrato {formatDate(operation.loanDate)} · {next ? `Parcela ${next.number}/${operation.installmentTotal} vence` : recurringOp && operation.pendingPeriods.length > 1 ? `Juros pendentes de ${operation.pendingPeriods.length} períodos, desde` : recurringOp && operation.periodNumber > 1 ? `${operation.periodNumber}º período vence` : "Vencimento"} {formatDate(operation.nextDueDate)} · <StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></p></div>
           <button type="button" className="more-button" aria-label="Fechar" onClick={onClose}><Icon name="close" size={18} /></button>
         </div>
         <OperationProfitHero operation={operation} />
@@ -1807,6 +1807,31 @@ function TransferOperationButton({ operation, managers, info, onChanged }: { ope
   );
 }
 
+// Transfere o contrato para Inadimplentes (sai dos totais da carteira) ou, se já está lá, devolve para a carteira.
+function DelinquentButton({ operation, onChanged }: { operation: OperationView; onChanged: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (operation.status !== "OPEN") return null;
+  const back = operation.delinquent;
+  return (
+    <>
+      <button className={`outline-button${back ? "" : " danger-outline"}`} onClick={() => setOpen(true)}>{back ? "Reativar" : "Inadimplentes"}</button>
+      {open && (
+        <ConfirmDialog title={back ? `Voltar contrato #${operation.code} para a carteira` : `Transferir contrato #${operation.code} para Inadimplentes`} confirmLabel={back ? "Reativar" : "Transferir"} action={setOperationDelinquentAction} fields={{ operationId: operation.id, delinquent: back ? "no" : "yes" }} onClose={() => setOpen(false)} onDone={onChanged}>
+          <dl className="payment-summary">
+            <div><dt>Cliente</dt><dd>{operation.clientName}</dd></div>
+            <div><dt>Principal a receber</dt><dd>{formatMoney(operation.principalRemainingCents)}</dd></div>
+            <div><dt>Juros a receber</dt><dd>{formatMoney(operation.interestRemainingCents)}</dd></div>
+            <div className="payment-balance"><dt>Saldo</dt><dd>{formatMoney(operation.balanceCents)}</dd></div>
+          </dl>
+          {back
+            ? <p>Estes valores voltam para Principal emprestado, Total a receber, Juros previstos e Cobranças.</p>
+            : <p>Estes valores saem de Principal emprestado, Total a receber, Juros previstos e Cobranças e ficam em <strong>Inadimplentes</strong>. O capital disponível não muda, e você continua podendo registrar pagamentos ou voltar o contrato para a carteira (botão Reativar).</p>}
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+
 function OperationsTable({ operations, clients, today, onChanged, readOnly = false, managers = [], operationManagers = {} }: { operations: OperationView[]; clients: ClientOption[]; today: string; onChanged: () => void; readOnly?: boolean; managers?: ManagerOption[]; operationManagers?: Record<string, OperationManagerInfo> }) {
   // Tabela compacta: cabe na largura da tela sem rolar para o lado. Dados menos usados ficam como linha pequena sob o principal.
   return (
@@ -1816,10 +1841,10 @@ function OperationsTable({ operations, clients, today, onChanged, readOnly = fal
         <tr key={operation.id}>
           <td data-label="Cliente"><strong>{operation.clientName}</strong><small>#{operation.code} · emprestado em {formatDate(operation.loanDate)} · {operationAge(operation)}</small>{operationManagers[operation.id]?.transferredTo && <small>Gerente do contrato: {operationManagers[operation.id].transferredTo} · comissão {((operationManagers[operation.id].bps ?? 0) / 100).toLocaleString("pt-BR", { maximumFractionDigits: 2 })}%</small>}</td>
           <td data-label="Principal e juros">{formatMoney(operation.principalCents)}<small>juros {formatMoney(operation.interestCents)} · {rateLabel(operation)} · {operation.modality === "INSTALLMENT" ? `parcelado ${operation.frequency === "BIWEEKLY" ? "quinzenal" : "mensal"}` : frequencyLabels[operation.frequency].toLowerCase()}</small></td>
-          <td data-label="Total">{formatMoney(operation.totalCents)}</td><td data-label="Recebido">{formatMoney(operation.paidCents)}</td><td data-label="Saldo"><strong>{formatMoney(operation.balanceCents)}</strong></td>
+          <td data-label="Total">{formatMoney(operation.totalCents)}</td><td data-label="Recebido">{formatMoney(operation.paidCents)}</td><td data-label="Saldo"><strong>{formatMoney(operation.balanceCents)}</strong>{operation.delinquent && <small>principal {formatMoney(operation.principalRemainingCents)} · juros {formatMoney(operation.interestRemainingCents)}</small>}</td>
           <AmountToCollectCell operation={operation} />
-          <td data-label="Vencimento e situação">{formatDate(operation.nextDueDate)}{operation.nextInstallment && <small>Parcela {operation.nextInstallment.number}/{operation.installmentTotal}</small>}{operation.renewalCount > 0 && <small>{plural(operation.renewalCount, "renovação", "renovações")}</small>}<div className="fit-status"><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></div></td>
-          <td className="actions-cell">{readOnly ? <OperationDetailsButton operation={operation} today={today} onChanged={onChanged} readOnly /> : <span className="row-actions"><PaymentButton operation={operation} today={today} onChanged={onChanged} /><EditOperationButton operation={operation} clients={clients} onChanged={onChanged} />{managers.length > 0 && <TransferOperationButton operation={operation} managers={managers} info={operationManagers[operation.id]} onChanged={onChanged} />}<DeleteOperationButton operation={operation} onChanged={onChanged} /></span>}</td>
+          <td data-label="Vencimento e situação">{formatDate(operation.nextDueDate)}{operation.nextInstallment && <small>Parcela {operation.nextInstallment.number}/{operation.installmentTotal}</small>}{operation.renewalCount > 0 && <small>{plural(operation.renewalCount, "renovação", "renovações")}</small>}{operation.delinquent && operation.daysUntilDue < 0 && <small>{plural(-operation.daysUntilDue, "dia", "dias")} de atraso</small>}<div className="fit-status"><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></div></td>
+          <td className="actions-cell">{readOnly ? <OperationDetailsButton operation={operation} today={today} onChanged={onChanged} readOnly /> : <span className="row-actions"><PaymentButton operation={operation} today={today} onChanged={onChanged} /><EditOperationButton operation={operation} clients={clients} onChanged={onChanged} />{managers.length > 0 && <TransferOperationButton operation={operation} managers={managers} info={operationManagers[operation.id]} onChanged={onChanged} />}<DelinquentButton operation={operation} onChanged={onChanged} /><DeleteOperationButton operation={operation} onChanged={onChanged} /></span>}</td>
         </tr>
       ))}</tbody>
     </table></div>
@@ -1831,7 +1856,7 @@ export type OperationsFocus = "lent" | "interest" | null;
 // Explica de quais operações vem o número de um card do dashboard. O total da tabela é o mesmo valor do card.
 function FocusPanel({ focus, portfolio, onClear }: { focus: Exclude<OperationsFocus, null>; portfolio: TenantPortfolio; onClear: () => void }) {
   const lent = focus === "lent";
-  const rows = portfolio.operations.filter((operation) => operation.status === "OPEN" && (lent ? operation.principalRemainingCents > 0 : operation.interestRemainingCents > 0));
+  const rows = portfolio.operations.filter((operation) => inActivePortfolio(operation) && (lent ? operation.principalRemainingCents > 0 : operation.interestRemainingCents > 0));
   // Maior para o menor: principal (empate: maior principal a receber) ou juros a receber.
   rows.sort(lent ? (a, b) => b.principalRemainingCents - a.principalRemainingCents || b.principalCents - a.principalCents : (a, b) => b.interestRemainingCents - a.interestRemainingCents);
   const total = lent ? portfolio.summary.lentCents : portfolio.summary.expectedInterestCents;
@@ -1851,7 +1876,7 @@ function FocusPanel({ focus, portfolio, onClear }: { focus: Exclude<OperationsFo
               {lent
                 ? <><td>{formatMoney(operation.principalCents)}</td><td>{formatMoney(operation.principalPaidCents)}</td><td><strong>{formatMoney(operation.principalRemainingCents)}</strong></td></>
                 : <><td>{formatMoney(operation.interestCents)}</td><td>{formatMoney(operation.interestPaidCents)}</td><td><strong>{formatMoney(operation.interestRemainingCents)}</strong></td></>}
-              <td>{formatDate(operation.nextDueDate)}</td><td><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></td>
+              <td>{formatDate(operation.nextDueDate)}</td><td><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></td>
             </tr>
           ))}</tbody>
           <tfoot><tr><td colSpan={4}><strong>Total</strong></td><td><strong>{formatMoney(total)}</strong></td><td colSpan={2} /></tr></tfoot>
@@ -2249,7 +2274,7 @@ export function ApprovalsOverview({ portfolio, onOpen }: { portfolio: TenantPort
 }
 
 export function OperationsPage({ portfolio, onChanged, onNewClient, focus = null, onClearFocus, readOnly = false, request, cashAvailableCents }: { request?: (data: FormData) => Promise<ActionResult>; cashAvailableCents?: number; portfolio: TenantPortfolio; onChanged: () => void; onNewClient: () => void; focus?: OperationsFocus; onClearFocus?: () => void; readOnly?: boolean }) {
-  const ids = focus ? new Set(portfolio.operations.filter((operation) => operation.status === "OPEN" && (focus === "lent" ? operation.principalRemainingCents > 0 : operation.interestRemainingCents > 0)).map((operation) => operation.id)) : null;
+  const ids = focus ? new Set(portfolio.operations.filter((operation) => inActivePortfolio(operation) && (focus === "lent" ? operation.principalRemainingCents > 0 : operation.interestRemainingCents > 0)).map((operation) => operation.id)) : null;
   // Ordem definida no servidor pela próxima obrigação em aberto (compareByNextOpenDue); o filtro mantém a ordem.
   const byId = new Map(portfolio.operations.map((operation) => [operation.id, operation]));
   const ordered = portfolio.operationOrder.flatMap((id) => byId.get(id) ?? []);
@@ -2264,8 +2289,8 @@ export function OperationsPage({ portfolio, onChanged, onNewClient, focus = null
   const wanted = clientFilter.trim();
   const fold = (value: string) => value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
   const clientsById = new Map(portfolio.clients.map((client) => [client.id, client]));
-  const situationCounts = { OPEN: focused.filter((operation) => operation.status === "OPEN").length, PAID: focused.filter((operation) => operation.status === "PAID").length, ALL: focused.length };
-  const bySituation = focus || situation === "ALL" ? focused : focused.filter((operation) => operation.status === situation);
+  const situationCounts = { OPEN: focused.filter(inActivePortfolio).length, PAID: focused.filter((operation) => operation.status === "PAID").length, ALL: focused.length };
+  const bySituation = focus || situation === "ALL" ? focused : focused.filter((operation) => (situation === "OPEN" ? inActivePortfolio(operation) : operation.status === situation));
   const operations = wanted === "" ? bySituation : bySituation.filter((operation) => {
     const client = clientsById.get(operation.clientId);
     const digits = onlyDigits(wanted);
@@ -2426,17 +2451,18 @@ export function ReportsPage({ portfolio, onChanged = () => {} }: { portfolio: Te
     <div className="workspace-page">
       <PageHeading eyebrow="CREDIAI · RELATÓRIOS" title="Rentabilidade da carteira" description="Calculada só com os pagamentos registrados. Juros previstos ainda não são lucro; só os juros recebidos são." />
       <section className="panel form-panel" aria-label="Rentabilidade da carteira">
-        <div className="panel-header"><div><h2>Carteira{portfolio.summary.cycleNumber > 1 ? ` · ciclo ${portfolio.summary.cycleNumber}` : ""}</h2><p>{plural(profitability.operationCount, "operação", "operações")} ({profitability.openCount} em aberto, {profitability.paidCount} quitada{profitability.paidCount === 1 ? "" : "s"}) · {plural(activeClients, "cliente ativo", "clientes ativos")} com operação em aberto · {plural(portfolio.clients.length, "cliente cadastrado", "clientes cadastrados")}</p></div></div>
+        <div className="panel-header"><div><h2>Carteira{portfolio.summary.cycleNumber > 1 ? ` · ciclo ${portfolio.summary.cycleNumber}` : ""}</h2><p>{plural(profitability.operationCount, "operação", "operações")} ({profitability.openCount - profitability.delinquentCount} em aberto, {profitability.delinquentCount > 0 && `${profitability.delinquentCount} em Inadimplentes, `}{profitability.paidCount} quitada{profitability.paidCount === 1 ? "" : "s"}) · {plural(activeClients, "cliente ativo", "clientes ativos")} com operação em aberto · {plural(portfolio.clients.length, "cliente cadastrado", "clientes cadastrados")}</p></div></div>
         <dl className="payment-summary">
           <div><dt>Principal emprestado</dt><dd>{formatMoney(profitability.principalCents)}</dd></div>
           <div><dt>Principal recuperado</dt><dd>{formatMoney(profitability.principalPaidCents)}</dd></div>
           <div><dt>Juros recebidos (lucro realizado)</dt><dd>{formatMoney(profitability.interestPaidCents)}</dd></div>
-          <div><dt>Juros previstos (ainda não recebidos)</dt><dd>{formatMoney(profitability.interestRemainingCents)}</dd></div>
-          <div><dt>Saldo de principal</dt><dd>{formatMoney(profitability.principalRemainingCents)}</dd></div>
-          <div><dt>Operações ativas</dt><dd>{profitability.openCount}</dd></div>
+          <div><dt>Juros previstos (ainda não recebidos)</dt><dd>{formatMoney(profitability.interestRemainingCents - profitability.delinquentInterestCents)}</dd></div>
+          <div><dt>Saldo de principal</dt><dd>{formatMoney(profitability.principalRemainingCents - profitability.delinquentPrincipalCents)}</dd></div>
+          {profitability.delinquentCount > 0 && <div><dt>Em Inadimplentes ({profitability.delinquentCount})</dt><dd>{formatMoney(profitability.delinquentPrincipalCents)} de principal + {formatMoney(profitability.delinquentInterestCents)} de juros</dd></div>}
+          <div><dt>Operações ativas</dt><dd>{profitability.openCount - profitability.delinquentCount}</dd></div>
           <div><dt>Operações quitadas</dt><dd>{profitability.paidCount}</dd></div>
           <div><dt>Total recebido</dt><dd>{formatMoney(profitability.paidCents)}</dd></div>
-          <div className="payment-balance"><dt>Total a receber</dt><dd>{formatMoney(profitability.balanceCents)}</dd></div>
+          <div className="payment-balance"><dt>Total a receber</dt><dd>{formatMoney(profitability.balanceCents - profitability.delinquentPrincipalCents - profitability.delinquentInterestCents)}</dd></div>
         </dl>
       </section>
       <section className="panel table-panel" aria-label="Rentabilidade por cliente">
@@ -2472,7 +2498,7 @@ export function ReportsPage({ portfolio, onChanged = () => {} }: { portfolio: Te
                 {expanded === client.clientId && client.operations.map(({ operation, row }) => (
                   <tr key={operation.id} className="report-operation-row">
                     <td><span className="row-actions"><button type="button" className="outline-button" onClick={() => setOpened(operation.id)}>{`Abrir #${operation.code}`}</button></span><small>{`${modalityLabel(operation)} · empréstimo ${formatDate(operation.loanDate)}${scope === "ALL" && operation.cycleNumber ? ` · ciclo ${operation.cycleNumber}${operation.cycleNumber === portfolio.summary.cycleNumber ? " (atual)" : ""}` : ""}`}</small></td>
-                    <td><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} /></td><td>{formatMoney(row.principalLentCents)}</td><td>{formatMoney(row.principalReceivedCents)}</td><td>{formatMoney(row.interestReceivedCents)}</td><td>{formatMoney(row.penaltyReceivedCents)}</td><td>{formatMoney(row.interestRemainingCents)}</td><td>{formatMoney(row.balanceCents)}</td><td>{row.paymentCount}</td>
+                    <td><StatusChip state={operation.state} daysUntilDue={operation.daysUntilDue} delinquent={operation.delinquent} /></td><td>{formatMoney(row.principalLentCents)}</td><td>{formatMoney(row.principalReceivedCents)}</td><td>{formatMoney(row.interestReceivedCents)}</td><td>{formatMoney(row.penaltyReceivedCents)}</td><td>{formatMoney(row.interestRemainingCents)}</td><td>{formatMoney(row.balanceCents)}</td><td>{row.paymentCount}</td>
                   </tr>
                 ))}
               </Fragment>
@@ -2528,7 +2554,7 @@ export type ChargesView = ChargeFilter | "Em aberto";
 export function ChargesPage({ portfolio, onChanged, initialFilter = "Em aberto", readOnly = false }: { portfolio: TenantPortfolio; onChanged: () => void; initialFilter?: ChargesView; readOnly?: boolean }) {
   const filters: ChargesView[] = ["Em aberto", "Em atraso", "Hoje", "Amanhã", "Próximas"];
   const [filter, setFilter] = useState<ChargesView>(initialFilter);
-  const open = portfolio.operations.filter((operation) => operation.status === "OPEN");
+  const open = portfolio.operations.filter(inActivePortfolio);
   const countOf = (item: ChargesView) => (item === "Em aberto" ? open.length : portfolio.charges[item].length);
   // A ordem vem pronta do servidor (chargeOrder e cada aba em charges): a vencida há mais tempo primeiro.
   const byId = new Map(portfolio.operations.map((operation) => [operation.id, operation]));
@@ -2542,6 +2568,30 @@ export function ChargesPage({ portfolio, onChanged, initialFilter = "Em aberto",
         <div className="panel-header"><div><div className="panel-title-row"><h2>{filter === "Em aberto" ? `Total a receber: ${formatMoney(portfolio.summary.receivableCents)}` : `${filter}: ${formatMoney(balance)}`}</h2></div><p>{filter === "Em aberto" ? "Principal + juros ainda não recebidos de todas as operações em aberto." : "Saldo em aberto das operações deste filtro."}</p></div></div>
         <div className="charge-tabs" role="tablist" aria-label="Filtro de cobranças">{filters.map((item) => <button key={item} role="tab" aria-selected={filter === item} className={filter === item ? "charge-tab-active" : ""} onClick={() => setFilter(item)}>{item} ({countOf(item)})</button>)}</div>
         {operations.length === 0 ? <EmptyPanel icon="calendar" text={filter === "Em aberto" ? "Nenhuma operação em aberto." : "Nenhuma cobrança neste filtro."} /> : <OperationsTable operations={operations} clients={portfolio.clients} today={portfolio.today} onChanged={onChanged} readOnly={readOnly} managers={portfolio.managers} operationManagers={portfolio.operationManagers} />}
+      </section>
+    </div>
+  );
+}
+
+// Contratos transferidos para Inadimplentes: ficam fora dos totais da carteira, mas continuam recebendo pagamento e podem voltar.
+export function DelinquentsPage({ portfolio, onChanged }: { portfolio: TenantPortfolio; onChanged: () => void }) {
+  const { delinquent } = portfolio.summary;
+  const byId = new Map(portfolio.operations.map((operation) => [operation.id, operation]));
+  const operations = portfolio.operationOrder.flatMap((id) => byId.get(id) ?? []).filter((operation) => operation.delinquent);
+  return (
+    <div className="workspace-page">
+      <PageHeading eyebrow="CREDIAI · INADIMPLENTES" title="Inadimplentes" description="Contratos que você tirou da carteira por falta de pagamento. Estes valores não entram em Principal emprestado, Total a receber nem Juros previstos." />
+      <section className="panel form-panel" aria-label="Resumo dos inadimplentes">
+        <div className="panel-header"><div><h2>Total em Inadimplentes</h2><p>{plural(delinquent.count, "contrato", "contratos")} · {plural(delinquent.clientCount, "cliente", "clientes")}</p></div></div>
+        <dl className="payment-summary">
+          <div><dt>Principal a receber</dt><dd>{formatMoney(delinquent.principalCents)}</dd></div>
+          <div><dt>Juros a receber</dt><dd>{formatMoney(delinquent.interestCents)}</dd></div>
+          <div className="payment-balance"><dt>Total</dt><dd>{formatMoney(delinquent.balanceCents)}</dd></div>
+        </dl>
+      </section>
+      <section className="panel table-panel" aria-label="Contratos inadimplentes">
+        <div className="panel-header"><div><div className="panel-title-row"><h2>Contratos</h2><span className="today-count">{operations.length}</span></div><p>O vencimento mais antigo primeiro. Quando o contrato é quitado, ele sai daqui e vai para as Quitadas.</p></div></div>
+        {operations.length === 0 ? <EmptyPanel icon="check" text='Nenhum contrato em Inadimplentes. Para transferir, use o botão "Inadimplentes" do contrato em Operações ou Cobranças.' /> : <OperationsTable operations={operations} clients={portfolio.clients} today={portfolio.today} onChanged={onChanged} managers={portfolio.managers} operationManagers={portfolio.operationManagers} />}
       </section>
     </div>
   );

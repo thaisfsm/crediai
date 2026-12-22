@@ -1,7 +1,7 @@
 // Gestão de inadimplência: operações em atraso separadas por faixa de dias de atraso. Função pura, só leitura.
 // "Em atraso" é o mesmo das Cobranças: operação em aberto, com obrigação pendente, cujo próximo vencimento em aberto
 // já passou. Os dias de atraso contam a partir desse vencimento (o mais antigo ainda não pago).
-import type { OperationView } from "./portfolio";
+import { inActivePortfolio, type OperationView } from "./portfolio";
 
 export type DelinquencyBand = "1-30" | "31-60" | "61-90" | "91+";
 export const DELINQUENCY_BANDS: { key: DelinquencyBand; label: string; min: number; max: number | null }[] = [
@@ -24,7 +24,8 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 const distinctClients = (operations: OperationView[]) => new Set(operations.map((operation) => operation.clientId)).size;
 
 export function delinquencyOverview(operations: OperationView[]) {
-  const open = operations.filter((operation) => operation.status === "OPEN");
+  // Contratos já transferidos para Inadimplentes têm tela própria e não contam aqui.
+  const open = operations.filter(inActivePortfolio);
   const late: DelinquentOperation[] = open
     .filter((operation) => operation.nextOpenDueDate !== null && operation.daysUntilDue < 0)
     .map((operation) => ({ ...operation, daysLate: -operation.daysUntilDue, band: bandOf(-operation.daysUntilDue) }))

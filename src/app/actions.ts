@@ -788,6 +788,35 @@ export async function cancelOperationAction(data: FormData): Promise<ActionResul
   return result;
 }
 
+// Transfere um contrato em aberto para Inadimplentes ou devolve para a carteira. Só marca a data: principal, juros, pagamentos,
+// vencimentos e capital disponível não mudam, e o cliente continua devendo (pagamentos seguem sendo registrados normalmente).
+export async function setOperationDelinquentAction(data: FormData): Promise<ActionResult> {
+  const operationId = text(data, "operationId", 80);
+  const target = text(data, "delinquent", 5);
+  if (!operationId || (target !== "yes" && target !== "no")) return { ok: false, error: "Operação inválida." };
+  const toDelinquent = target === "yes";
+  const result = await withTenantContext(async (tx, { tenantId, session }): Promise<ActionResult> => {
+    const [operation] = await tx.select().from(loanOperations)
+      .where(and(eq(loanOperations.id, operationId), eq(loanOperations.tenantId, tenantId), eq(loanOperations.cycleNumber, await currentCycle(tx, tenantId))))
+      .for("update");
+    if (!operation || operation.status === "CANCELED") return { ok: false, error: "Operação não encontrada nesta carteira." };
+    if (operation.status !== "OPEN") return { ok: false, error: "Só contratos em aberto podem ir para Inadimplentes ou voltar para a carteira." };
+    if (Boolean(operation.delinquentOn) === toDelinquent) return { ok: false, error: toDelinquent ? "Este contrato já está em Inadimplentes." : "Este contrato já está na carteira." };
+    const delinquentOn = toDelinquent ? todayIso() : null;
+    await tx.update(loanOperations).set({ delinquentOn, updatedAt: sql`now()` }).where(and(eq(loanOperations.id, operation.id), eq(loanOperations.tenantId, tenantId)));
+    const [tenant] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, tenantId));
+    const label = `#${operationCode(operation.id)} de ${await clientNameOf(tx, tenantId, operation.clientId)}`;
+    await recordAdminAudit(tx, session, {
+      action: toDelinquent ? "OPERATION_MARKED_DELINQUENT" : "OPERATION_RETURNED_TO_PORTFOLIO", entity: "loan_operation", entityId: operation.id, tenantId, tenantName: tenant?.name ?? null,
+      description: toDelinquent ? `Contrato ${label} transferido para Inadimplentes.` : `Contrato ${label} voltou de Inadimplentes para a carteira.`,
+      before: { delinquentOn: operation.delinquentOn }, after: { delinquentOn },
+    });
+    return { ok: true, message: toDelinquent ? "Contrato transferido para Inadimplentes." : "Contrato de volta na carteira." };
+  });
+  if (result.ok) revalidatePath("/");
+  return result;
+}
+
 // Exclusão de cliente: sem nenhuma operação (nem excluída) é apagado de vez; com histórico é arquivado, desde que não
 // tenha operação em aberto. A FK RESTRICT de loan_operation impede apagar um cliente com operações.
 export async function deleteClientAction(data: FormData): Promise<ActionResult> {

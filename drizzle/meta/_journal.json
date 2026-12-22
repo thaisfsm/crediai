@@ -442,6 +442,13 @@
       "when": 1797344094864,
       "tag": "0063_reclassificacao_pela_carteira",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797945974839,
+      "tag": "0064_inadimplentes",
+      "breakpoints": true
     }
   ]
 }

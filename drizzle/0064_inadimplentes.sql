@@ -1,0 +1,1 @@
+ALTER TABLE "loan_operation" ADD COLUMN "delinquent_on" date;
