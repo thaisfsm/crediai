@@ -78,7 +78,7 @@ export function EmptyPanel({ icon, text, action }: { icon: IconName; text: strin
 }
 
 // Confirmação de ações que não se desfazem com um clique (exclusões e estornos). Sem "action", só informa e fecha.
-function ConfirmDialog({ title, children, confirmLabel, action, fields, onClose, onDone }: {
+export function ConfirmDialog({ title, children, confirmLabel, action, fields, onClose, onDone }: {
   title: string; children: ReactNode; confirmLabel?: string; action?: (data: FormData) => Promise<ActionResult>;
   fields?: Record<string, string>; onClose: () => void; onDone: () => void;
 }) {

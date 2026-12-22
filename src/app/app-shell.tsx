@@ -9,9 +9,9 @@ import { Icon, type IconName } from "./ui-icon";
 
 // Menu lateral do app, usado pelo dashboard (telas em /?tela=…) e pelas páginas próprias (/investidores, /financeiro, /contas-a-pagar).
 export type NavKey = "Visão geral" | "Comissão" | "Capital" | "Clientes" | "Operações" | "Aprovações" | "Esteira de Crédito" | "Política de crédito" | "Pagamentos" | "Cobranças" | "Renegociação" | "Relatórios" | "Configurações" | "Gestão de inadimplência" | "Inadimplentes";
-export type NavLabel = NavKey | "Investidores" | "Financeiro" | "Contas a pagar" | "Gerentes";
+export type NavLabel = NavKey | "Investidores" | "Financeiro" | "Fluxo de caixa" | "Contas a pagar" | "Gerentes";
 // Itens do menu que são páginas próprias (com endereço e dados do servidor), não telas do dashboard.
-const PAGE_ROUTES: Partial<Record<NavLabel, string>> = { Investidores: "/investidores", Financeiro: "/financeiro", "Contas a pagar": "/contas-a-pagar", Gerentes: "/gerentes" };
+const PAGE_ROUTES: Partial<Record<NavLabel, string>> = { Investidores: "/investidores", Financeiro: "/financeiro", "Fluxo de caixa": "/fluxo-de-caixa", "Contas a pagar": "/contas-a-pagar", Gerentes: "/gerentes" };
 
 // Cada tela do menu tem um endereço (/?tela=…). Os itens do menu são links de verdade: um clique dado antes de o
 // JavaScript terminar de carregar (hidratação) abre a tela pelo servidor, em vez de se perder. Depois de carregado,
@@ -35,7 +35,7 @@ const managerNavGroups: { title: string; items: { label: NavLabel; icon: IconNam
 ];
 
 const navGroups: { title: string; items: { label: NavLabel; icon: IconName }[] }[] = [
-  { title: "VISÃO DA CARTEIRA", items: [{ label: "Visão geral", icon: "grid" }, { label: "Capital", icon: "dollar" }, { label: "Clientes", icon: "users" }, { label: "Operações", icon: "wallet" }, { label: "Inadimplentes", icon: "alert" }, { label: "Aprovações", icon: "check" }, { label: "Esteira de Crédito", icon: "sparkles" }, { label: "Financeiro", icon: "trend" }, { label: "Contas a pagar", icon: "file" }, { label: "Investidores", icon: "briefcase" }, { label: "Gerentes", icon: "users" }] },
+  { title: "VISÃO DA CARTEIRA", items: [{ label: "Visão geral", icon: "grid" }, { label: "Capital", icon: "dollar" }, { label: "Clientes", icon: "users" }, { label: "Operações", icon: "wallet" }, { label: "Inadimplentes", icon: "alert" }, { label: "Aprovações", icon: "check" }, { label: "Esteira de Crédito", icon: "sparkles" }, { label: "Financeiro", icon: "trend" }, { label: "Fluxo de caixa", icon: "bank" }, { label: "Contas a pagar", icon: "file" }, { label: "Investidores", icon: "briefcase" }, { label: "Gerentes", icon: "users" }] },
   { title: "DASHBOARD", items: [{ label: "Gestão de inadimplência", icon: "alert" }] },
   { title: "ACOMPANHAMENTO", items: [{ label: "Pagamentos", icon: "receipt" }, { label: "Cobranças", icon: "calendar" }, { label: "Renegociação", icon: "sparkles" }, { label: "Relatórios", icon: "chart" }] },
   { title: "PREFERÊNCIAS", items: [{ label: "Política de crédito", icon: "shield" }, { label: "Configurações", icon: "settings" }] },

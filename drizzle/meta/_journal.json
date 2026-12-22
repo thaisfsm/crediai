@@ -449,6 +449,13 @@
       "when": 1797945974839,
       "tag": "0064_inadimplentes",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "7",
+      "when": 1797964076417,
+      "tag": "0065_fluxo_de_caixa_banco",
+      "breakpoints": true
     }
   ]
 }

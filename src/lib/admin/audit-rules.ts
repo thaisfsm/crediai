@@ -38,6 +38,12 @@ export const AUDIT_ACTIONS = {
   OPERATION_INSTALLMENT_DEFERRED: "Parcela renegociada para o final do contrato",
   OPERATION_RENEGOTIATED: "Operações renegociadas em um novo contrato",
   FINANCE_MOVEMENT_REGISTERED: "Movimentação financeira registrada",
+  BANK_ACCOUNT_CREATED: "Banco cadastrado no Fluxo de caixa",
+  BANK_ACCOUNT_UPDATED: "Banco do Fluxo de caixa alterado",
+  BANK_ACCOUNT_DELETED: "Banco do Fluxo de caixa excluído",
+  BANK_ENTRY_CREATED: "Lançamento bancário registrado",
+  BANK_ENTRY_UPDATED: "Lançamento bancário alterado",
+  BANK_ENTRY_DELETED: "Lançamento bancário excluído",
   INVESTMENT_CAPITAL_ENTRY_REGISTERED: "Entrada do investimento registrada no capital",
   INVESTMENT_PAYMENT_REGISTERED: "Pagamento a investidor registrado (baixa)",
   INVESTMENT_PRIOR_CONTRIBUTION_DECLARED: "Aporte anterior indicado para contrato de investidor",
@@ -85,6 +91,7 @@ export const AUDIT_ENTITIES: Record<string, string> = {
   investment_contract: "Contrato gerado", investment_contractor: "Empresa contratante",
   capital_movement: "Movimentação financeira", wallet: "Carteira", investment_payment: "Pagamento a investidor",
   investor_bank_account: "Conta bancária do investidor", investor_document: "Documento do investidor",
+  bank_account: "Banco (Fluxo de caixa)", bank_entry: "Lançamento bancário",
   account_manager: "Gerente de contas", account_manager_payout: "Comissão paga ao gerente", account_manager_adjustment: "Lançamento de comissão do gerente",
 };
 
@@ -133,5 +140,5 @@ export const AUDIT_FIELD_LABELS: Record<string, string> = {
   templateVersion: "Modelo", includesNotes: "Observações no contrato", signedContractKept: "Contrato assinado mantido", sent: "Enviado para assinatura",
   contractVersion: "Versão assinada",
   direction: "Entrada ou saída", category: "Categoria", occurredAt: "Data da movimentação", cycleNumber: "Ciclo da carteira",
-  initialCapitalCents: "Capital inicial (centavos)",
+  initialCapitalCents: "Capital inicial (centavos)", openingBalanceCents: "Saldo inicial (centavos)", openingDate: "Data do saldo inicial",
 };
